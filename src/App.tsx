@@ -13,12 +13,8 @@ import { Timeline } from './components/Timeline';
 import {
   auth,
   createUserWithEmailAndPassword,
-  googleProvider,
   onAuthStateChanged,
-  sendEmailVerification,
-  sendPasswordResetEmail,
   signInWithEmailAndPassword,
-  signInWithPopup,
   signOut,
   updateProfile,
   User,
@@ -28,8 +24,10 @@ import {
   claimOrUpdateUsername,
   clearPendingUsername,
   deleteProjectFromFirestore,
-  getPendingUsername,
   hydrateProjectAssets,
+  INTERNAL_AUTH_DOMAIN,
+  normalizeUsername,
+  resolveAuthIdentifier,
   SavedProjectRecord,
   savePendingUsername,
   saveProjectToFirestore,
@@ -183,7 +181,7 @@ export default function App() {
 
   const [user, setUser] = useState<User | null>(null);
   const [authRevision, setAuthRevision] = useState<number>(0);
-  const isAccountUnlocked = Boolean(user && user.emailVerified);
+  const isAccountUnlocked = Boolean(user);
   const requireAuth = useCallback((reason: string) => {
     setPendingSaveAfterAuth(false);
     setAuthFeatureReason(reason);
@@ -192,7 +190,6 @@ export default function App() {
   }, []);
   const [studioDisplayName, setStudioDisplayName] = useState<string>('');
   const [studioUsername, setStudioUsername] = useState<string>('');
-  const [pendingUsername, setPendingUsername] = useState<string>('');
   const [authLoading, setAuthLoading] = useState<boolean>(true);
   const [savedProjects, setSavedProjects] = useState<SavedProjectRecord[]>([]);
   const [currentProjectId, setCurrentProjectId] = useState<string | null>(null);
@@ -226,6 +223,7 @@ export default function App() {
 
   const pendingSaveAfterAuthRef = useRef<boolean>(false);
   pendingSaveAfterAuthRef.current = pendingSaveAfterAuth;
+  const signingUpRef = useRef<boolean>(false);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (nextUser) => {
@@ -233,27 +231,21 @@ export default function App() {
       setAuthRevision((r) => r + 1);
       setAuthLoading(false);
       if (nextUser) {
-        setPendingUsername(getPendingUsername(nextUser.uid));
-        if (nextUser.emailVerified) {
+        if (!signingUpRef.current) {
           void syncUserProfile(nextUser)
             .then((profile) => {
               setStudioDisplayName(profile.displayName);
               setStudioUsername(profile.username);
-              setPendingUsername('');
             })
             .catch(() => {});
-          if (pendingSaveAfterAuthRef.current) {
-            setPendingSaveAfterAuth(false);
-            setSaveModalOpen(true);
-          }
-        } else {
-          setStudioDisplayName(nextUser.displayName || '');
-          setStudioUsername('');
+        }
+        if (pendingSaveAfterAuthRef.current) {
+          setPendingSaveAfterAuth(false);
+          setSaveModalOpen(true);
         }
       } else {
         setStudioDisplayName('');
         setStudioUsername('');
-        setPendingUsername('');
         setSavedProjects([]);
       }
     });
@@ -261,7 +253,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (authLoading || !user || !user.emailVerified) return;
+    if (authLoading || !user) return;
     const unsub = subscribeToUserProjects(user.uid, (items) => {
       setSavedProjects(items);
     });
@@ -1463,7 +1455,7 @@ export default function App() {
         if (workspace !== 'start') {
           if (!isAccountUnlocked) {
             setPendingSaveAfterAuth(true);
-            setAuthFeatureReason('Sign in and verify your email to save projects to the cloud.');
+            setAuthFeatureReason('Sign in or create an account to save projects to the cloud.');
             setAuthModalTab('login');
             setAuthModalOpen(true);
           } else {
@@ -2056,7 +2048,7 @@ export default function App() {
   const handleRequestSaveProject = useCallback(() => {
     if (!isAccountUnlocked) {
       setPendingSaveAfterAuth(true);
-      setAuthFeatureReason('Sign in and verify your email to save projects to the cloud.');
+      setAuthFeatureReason('Sign in or create an account to save projects to the cloud.');
       setAuthModalTab('login');
       setAuthModalOpen(true);
       return;
@@ -3544,60 +3536,53 @@ export default function App() {
         user={user}
         studioDisplayName={studioDisplayName}
         studioUsername={studioUsername}
-        pendingUsername={pendingUsername}
         savedProjectsCount={savedProjects.length}
         authLoading={authLoading}
-        onGoogleAuth={async (preferredName, preferredUsername) => {
-          const cred = await signInWithPopup(auth, googleProvider);
-          const profile = await syncUserProfile(cred.user, preferredName, preferredUsername);
+        onUsernameSignIn={async (identifierInput, passwordInput) => {
+          const resolved = resolveAuthIdentifier(identifierInput);
+          if (!resolved.valid) {
+            throw new Error(resolved.error || 'Enter a valid username.');
+          }
+          const cred = await signInWithEmailAndPassword(auth, resolved.authEmail, passwordInput);
+          setUser(cred.user);
+          setAuthRevision((r) => r + 1);
+          const profile = await syncUserProfile(cred.user);
           setStudioDisplayName(profile.displayName);
           setStudioUsername(profile.username);
-          setPendingUsername('');
           setAuthFeatureReason(null);
           setStatusNotice(
             profile.username
               ? `Signed in as @${profile.username}.`
               : `Signed in as ${profile.displayName}.`
           );
+          if (pendingSaveAfterAuthRef.current) {
+            setPendingSaveAfterAuth(false);
+            setSaveModalOpen(true);
+          }
         }}
-        onEmailSignIn={async (emailInput, passwordInput) => {
-          const cred = await signInWithEmailAndPassword(auth, emailInput, passwordInput);
-          setUser(cred.user);
-          setAuthRevision((r) => r + 1);
-          if (cred.user.emailVerified) {
-            const profile = await syncUserProfile(cred.user);
+        onUsernameSignUp={async ({ username, password: passwordInput, displayName }) => {
+          const cleanHandle = normalizeUsername(username);
+          const authEmail = `${cleanHandle}@${INTERNAL_AUTH_DOMAIN}`;
+          signingUpRef.current = true;
+          try {
+            const cred = await createUserWithEmailAndPassword(auth, authEmail, passwordInput);
+            const finalDisplay = (displayName || cleanHandle).trim();
+            await updateProfile(cred.user, { displayName: finalDisplay });
+            savePendingUsername(cred.user.uid, cleanHandle);
+            const profile = await claimOrUpdateUsername(cred.user, cleanHandle, finalDisplay);
+            setUser(cred.user);
+            setAuthRevision((r) => r + 1);
             setStudioDisplayName(profile.displayName);
             setStudioUsername(profile.username);
-            setPendingUsername('');
             setAuthFeatureReason(null);
-            setStatusNotice(
-              profile.username
-                ? `Signed in as @${profile.username}.`
-                : `Signed in as ${profile.displayName}.`
-            );
-            return true;
+            setStatusNotice(`Account created! Signed in as @${profile.username}.`);
+            if (pendingSaveAfterAuthRef.current) {
+              setPendingSaveAfterAuth(false);
+              setSaveModalOpen(true);
+            }
+          } finally {
+            signingUpRef.current = false;
           }
-          setStatusNotice('Verify your email address to activate cloud saving.');
-          return false;
-        }}
-        onEmailSignUp={async ({ email: emailInput, password: passwordInput, username, displayName }) => {
-          const cred = await createUserWithEmailAndPassword(auth, emailInput, passwordInput);
-          const finalDisplay = (displayName || username).trim();
-          await updateProfile(cred.user, { displayName: finalDisplay });
-          savePendingUsername(cred.user.uid, username);
-          setPendingUsername(username);
-          setStudioDisplayName(finalDisplay);
-          try {
-            await sendEmailVerification(cred.user);
-            setStatusNotice(`Account created. Check ${emailInput} to verify and activate @${username}.`);
-          } catch {
-            setStatusNotice(
-              `Account created for @${username}. Click "Resend Verification Email" to send your verification link.`
-            );
-          }
-        }}
-        onPasswordReset={async (emailInput) => {
-          await sendPasswordResetEmail(auth, emailInput);
         }}
         onCheckUsername={(rawUsername) => checkUsernameAvailability(rawUsername, user?.uid)}
         onClaimUsername={async (rawUsername) => {
@@ -3605,7 +3590,6 @@ export default function App() {
           const profile = await claimOrUpdateUsername(user, rawUsername, studioDisplayName);
           setStudioDisplayName(profile.displayName);
           setStudioUsername(profile.username);
-          setPendingUsername('');
           setStatusNotice(`Handle @${profile.username} reserved to your account.`);
         }}
         onUpdateDisplayName={async (newName) => {
@@ -3614,37 +3598,6 @@ export default function App() {
           setStudioDisplayName(profile.displayName);
           setStudioUsername(profile.username);
           setStatusNotice(`Updated studio name to ${profile.displayName}.`);
-        }}
-        onRefreshVerification={async () => {
-          const current = auth.currentUser;
-          if (!current) return false;
-          await current.reload();
-          await current.getIdToken(true);
-          setUser(current);
-          setAuthRevision((r) => r + 1);
-          if (current.emailVerified) {
-            const profile = await syncUserProfile(current);
-            setStudioDisplayName(profile.displayName);
-            setStudioUsername(profile.username);
-            setPendingUsername('');
-            setAuthFeatureReason(null);
-            setStatusNotice(
-              profile.username
-                ? `Email verified! Welcome @${profile.username}.`
-                : 'Email verified! Cloud workspace activated.'
-            );
-            if (pendingSaveAfterAuthRef.current) {
-              setPendingSaveAfterAuth(false);
-              setSaveModalOpen(true);
-            }
-            return true;
-          }
-          return false;
-        }}
-        onResendVerification={async () => {
-          const current = auth.currentUser;
-          if (!current) return;
-          await sendEmailVerification(current);
         }}
         onSignOut={async () => {
           const uid = auth.currentUser?.uid || user?.uid;
@@ -3659,7 +3612,6 @@ export default function App() {
           setPendingSaveAfterAuth(false);
           setStudioDisplayName('');
           setStudioUsername('');
-          setPendingUsername('');
           setAuthFeatureReason(null);
           setStatusNotice('Signed out.');
         }}

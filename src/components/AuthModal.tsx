@@ -12,15 +12,15 @@ import {
   KeyRound,
   LogIn,
   LogOut,
-  Mail,
-  RefreshCw,
   ShieldCheck,
   UserPlus,
   X,
 } from 'lucide-react';
 import { User } from '../lib/firebase';
 import {
+  formatDisplayHandle,
   normalizeUsername,
+  resolveAuthIdentifier,
   UsernameAvailabilityResult,
   validateUsernameFormat,
 } from '../lib/projectsService';
@@ -32,32 +32,19 @@ interface AuthModalProps {
   user: User | null;
   studioDisplayName: string;
   studioUsername: string;
-  pendingUsername?: string;
   savedProjectsCount: number;
   authLoading: boolean;
-  onGoogleAuth: (preferredName?: string, preferredUsername?: string) => Promise<void>;
-  onEmailSignIn: (email: string, password: string) => Promise<boolean>;
-  onEmailSignUp: (input: {
-    email: string;
-    password: string;
+  onUsernameSignIn: (identifier: string, password: string) => Promise<void>;
+  onUsernameSignUp: (input: {
     username: string;
+    password: string;
     displayName?: string;
   }) => Promise<void>;
-  onPasswordReset: (email: string) => Promise<void>;
   onCheckUsername: (username: string) => Promise<UsernameAvailabilityResult>;
   onClaimUsername: (username: string) => Promise<void>;
   onUpdateDisplayName: (newName: string) => Promise<void>;
-  onRefreshVerification: () => Promise<boolean>;
-  onResendVerification: () => Promise<void>;
   onSignOut: () => Promise<void>;
   onClose: () => void;
-}
-
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-
-function isValidEmailFormat(value: string): boolean {
-  const trimmed = value.trim();
-  return trimmed.length >= 3 && trimmed.length <= 160 && EMAIL_REGEX.test(trimmed);
 }
 
 function mapFirebaseAuthError(err: unknown): string {
@@ -68,7 +55,7 @@ function mapFirebaseAuthError(err: unknown): string {
       const parsed = JSON.parse(raw) as { error?: string };
       const inner = parsed.error || '';
       if (inner.includes('permission-denied') || inner.includes('Missing or insufficient permissions')) {
-        return 'Cloud profile sync requires a verified email session. Verify your email or sign in again.';
+        return 'Session expired or missing permissions. Please sign out and log back in.';
       }
       if (inner.includes('offline')) {
         return 'You appear to be offline. Check your connection and try again.';
@@ -79,11 +66,14 @@ function mapFirebaseAuthError(err: unknown): string {
     return 'Unable to sync your studio profile right now. Please try again.';
   }
 
-  if (raw.includes('auth/operation-not-allowed')) {
-    return 'Email/Password login is not enabled in Firebase Authentication yet. Enable the Email/Password provider in Firebase Console (Authentication -> Sign-in method).';
+  if (
+    raw.includes('auth/operation-not-allowed') ||
+    raw.includes('auth/admin-restricted-operation')
+  ) {
+    return 'Username/Password sign-in is not enabled yet in Firebase Authentication. Enable the Email/Password provider in Firebase Console -> Authentication -> Sign-in method.';
   }
   if (raw.includes('auth/email-already-in-use')) {
-    return 'An account with this email already exists. Log in instead or reset your password.';
+    return 'This username is already taken. Choose another handle or log in instead.';
   }
   if (
     raw.includes('auth/invalid-login-credentials') ||
@@ -91,13 +81,13 @@ function mapFirebaseAuthError(err: unknown): string {
     raw.includes('auth/wrong-password') ||
     raw.includes('auth/user-not-found')
   ) {
-    return 'Incorrect email or password. Please check your credentials and try again.';
+    return 'Incorrect username or password. Please check your credentials and try again.';
   }
   if (raw.includes('auth/user-disabled')) {
     return 'This account has been disabled. Please use another account.';
   }
   if (raw.includes('auth/invalid-email')) {
-    return 'Please enter a valid email address.';
+    return 'Please enter a valid username (3–24 lowercase letters, numbers, _ or -).';
   }
   if (raw.includes('auth/weak-password')) {
     return 'Password must be at least 6 characters long.';
@@ -110,15 +100,6 @@ function mapFirebaseAuthError(err: unknown): string {
   }
   if (raw.includes('auth/network-request-failed')) {
     return 'Network error while connecting. Check your internet connection and try again.';
-  }
-  if (raw.includes('auth/popup-blocked')) {
-    return 'Popup was blocked by your browser. Allow popups for this site and try again.';
-  }
-  if (raw.includes('auth/account-exists-with-different-credential')) {
-    return 'An account already exists with this email using a different sign-in method.';
-  }
-  if (raw.includes('auth/expired-action-code') || raw.includes('auth/invalid-action-code')) {
-    return 'This verification or reset link has expired. Please request a new one.';
   }
   if (raw.includes('auth/requires-recent-login')) {
     return 'Please sign out and sign back in to complete this security change.';
@@ -136,26 +117,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   user,
   studioDisplayName,
   studioUsername,
-  pendingUsername = '',
   savedProjectsCount,
   authLoading,
-  onGoogleAuth,
-  onEmailSignIn,
-  onEmailSignUp,
-  onPasswordReset,
+  onUsernameSignIn,
+  onUsernameSignUp,
   onCheckUsername,
   onClaimUsername,
   onUpdateDisplayName,
-  onRefreshVerification,
-  onResendVerification,
   onSignOut,
   onClose,
 }) => {
   const [tab, setTab] = useState<'login' | 'signup'>(initialTab);
-  const [resetMode, setResetMode] = useState(false);
 
   // Login / Signup Form States
-  const [email, setEmail] = useState('');
+  const [loginIdentifier, setLoginIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -180,7 +155,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setTab(initialTab);
-      setResetMode(false);
       setErrorMsg(null);
       setInfoMsg(null);
       setSavedProfileMsg(false);
@@ -213,13 +187,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, submitting, onClose]);
 
-  // Debounced username availability check for Sign Up or Verified Profile username editor
-  const activeHandleInput = user && user.emailVerified ? editUsername : tab === 'signup' ? signupUsername : '';
+  // Debounced username availability check for Sign Up or unclaimed Profile username
+  const activeHandleInput = user ? (studioUsername ? '' : editUsername) : tab === 'signup' ? signupUsername : '';
 
   useEffect(() => {
     if (!isOpen) return;
-    if (user && !user.emailVerified) return;
-    if (!user && (tab !== 'signup' || resetMode)) return;
+    if (user && studioUsername) return;
+    if (!user && tab !== 'signup') return;
 
     const trimmed = activeHandleInput.trim();
     if (!trimmed) {
@@ -234,17 +208,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         available: false,
         normalized: format.normalized,
         reason: format.error,
-      });
-      setCheckingHandle(false);
-      return;
-    }
-
-    if (user && format.normalized === studioUsername && studioUsername) {
-      setHandleCheck({
-        available: true,
-        ownedBySelf: true,
-        normalized: format.normalized,
-        reason: 'This is your current handle.',
       });
       setCheckingHandle(false);
       return;
@@ -270,73 +233,22 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [isOpen, user, tab, resetMode, activeHandleInput, studioUsername, onCheckUsername]);
+  }, [isOpen, user, tab, activeHandleInput, studioUsername, onCheckUsername]);
 
   if (!isOpen) return null;
 
-  const handleGoogleAction = async () => {
-    setErrorMsg(null);
-    setInfoMsg(null);
-    let optionalUsername: string | undefined;
-
-    if (!user && tab === 'signup' && signupUsername.trim()) {
-      const check = await onCheckUsername(signupUsername);
-      if (!check.available && !check.ownedBySelf) {
-        setHandleCheck(check);
-        setErrorMsg(check.reason || 'That username is already taken.');
-        return;
-      }
-      optionalUsername = check.normalized;
-    }
-
-    setSubmitting(true);
-    try {
-      const preferred = tab === 'signup' ? creatorName.trim() : undefined;
-      await onGoogleAuth(preferred || undefined, optionalUsername);
-      setCreatorName('');
-      setSignupUsername('');
-      onClose();
-    } catch (err) {
-      const raw = err instanceof Error ? err.message : '';
-      if (!raw.includes('popup-closed-by-user') && !raw.includes('cancelled-popup-request')) {
-        setErrorMsg(mapFirebaseAuthError(err));
-      }
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleEmailLoginSubmit = async (e: React.FormEvent) => {
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
     setInfoMsg(null);
 
-    const cleanEmail = email.trim();
-
-    if (resetMode) {
-      if (!isValidEmailFormat(cleanEmail)) {
-        setErrorMsg('Enter a valid account email to receive a password reset link.');
-        return;
-      }
-      setSubmitting(true);
-      try {
-        await onPasswordReset(cleanEmail);
-        setInfoMsg(`Password reset email sent to ${cleanEmail}. Check your inbox.`);
-        setResetMode(false);
-      } catch (err) {
-        setErrorMsg(mapFirebaseAuthError(err));
-      } finally {
-        setSubmitting(false);
-      }
+    const resolved = resolveAuthIdentifier(loginIdentifier);
+    if (!resolved.valid) {
+      setErrorMsg(resolved.error || 'Enter your username.');
       return;
     }
-
-    if (!cleanEmail || !password) {
-      setErrorMsg('Enter both your email and password.');
-      return;
-    }
-    if (!isValidEmailFormat(cleanEmail)) {
-      setErrorMsg('Please enter a valid email address.');
+    if (!password) {
+      setErrorMsg('Enter both your username and password.');
       return;
     }
     if (!password.trim()) {
@@ -346,13 +258,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     setSubmitting(true);
     try {
-      const verified = await onEmailSignIn(cleanEmail, password);
+      await onUsernameSignIn(loginIdentifier, password);
       setPassword('');
-      if (verified) {
-        onClose();
-      } else {
-        setInfoMsg('Verify the link sent to your email, then press "I\'ve Verified — Activate Account".');
-      }
+      onClose();
     } catch (err) {
       setErrorMsg(mapFirebaseAuthError(err));
     } finally {
@@ -360,7 +268,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
-  const handleEmailSignupSubmit = async (e: React.FormEvent) => {
+  const handleSignupSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
     setInfoMsg(null);
@@ -368,11 +276,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     const format = validateUsernameFormat(signupUsername);
     if (!format.valid) {
       setErrorMsg(format.error || 'Choose a valid username (3–24 chars).');
-      return;
-    }
-    const cleanEmail = email.trim();
-    if (!isValidEmailFormat(cleanEmail)) {
-      setErrorMsg('Enter a valid email address.');
       return;
     }
     if (!password || !password.trim()) {
@@ -402,18 +305,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         return;
       }
 
-      await onEmailSignUp({
-        email: cleanEmail,
-        password,
+      await onUsernameSignUp({
         username: availability.normalized,
+        password,
         displayName: creatorName.trim() || undefined,
       });
 
       setPassword('');
       setConfirmPassword('');
-      setInfoMsg(
-        `Verification link sent to ${cleanEmail}. Verify your email to activate @${availability.normalized}.`
-      );
+      setSignupUsername('');
+      setCreatorName('');
+      onClose();
     } catch (err) {
       setErrorMsg(mapFirebaseAuthError(err));
     } finally {
@@ -421,7 +323,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
-  const handleClaimOrUpdateHandle = async (e: React.FormEvent) => {
+  const handleClaimHandle = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
     setInfoMsg(null);
@@ -467,38 +369,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       await onUpdateDisplayName(trimmed);
       setSavedProfileMsg(true);
       setTimeout(() => setSavedProfileMsg(false), 2500);
-    } catch (err) {
-      setErrorMsg(mapFirebaseAuthError(err));
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleVerifyRefresh = async () => {
-    setErrorMsg(null);
-    setInfoMsg(null);
-    setSubmitting(true);
-    try {
-      const verified = await onRefreshVerification();
-      if (!verified) {
-        setInfoMsg(
-          'Email not verified yet. Open the verification email in your inbox, click the link, then press refresh again.'
-        );
-      }
-    } catch (err) {
-      setErrorMsg(mapFirebaseAuthError(err));
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleResendClick = async () => {
-    setErrorMsg(null);
-    setInfoMsg(null);
-    setSubmitting(true);
-    try {
-      await onResendVerification();
-      setInfoMsg('Verification email resent. Check your inbox and spam folder.');
     } catch (err) {
       setErrorMsg(mapFirebaseAuthError(err));
     } finally {
@@ -552,6 +422,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     );
   };
 
+  const resolvedHandle = formatDisplayHandle(user, studioUsername, studioDisplayName);
+
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
       <div className="w-full max-w-2xl max-h-[92dvh] overflow-y-auto studio-scroll rounded-xl border border-zinc-800 bg-zinc-950 shadow-2xl grid grid-cols-1 md:grid-cols-12">
@@ -566,15 +438,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             <div className="space-y-2">
               <h2 className="text-lg sm:text-xl font-bold tracking-tight text-zinc-50">
                 {user
-                  ? user.emailVerified
-                    ? 'Studio Account Active'
-                    : 'Verify Your Email'
+                  ? 'Studio Account Active'
                   : tab === 'signup'
                     ? 'Claim your unique handle & workspace.'
                     : 'Pick up right where you left off.'}
               </h2>
               <p className="text-xs text-zinc-400 leading-relaxed">
-                Keep your timeline cuts, keyframes, typography, and color grades synced with your unique handle and password or Google account.
+                Keep your timeline cuts, keyframes, typography, and color grades synced with your unique handle and password.
               </p>
             </div>
           </div>
@@ -599,9 +469,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             <div className="flex items-start gap-2.5">
               <FolderOpen className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
               <div>
-                <p className="font-medium text-zinc-100">Email + Password or Google</p>
+                <p className="font-medium text-zinc-100">Username + Password</p>
                 <p className="text-[11px] text-zinc-500">
-                  Sign in with your password or one-click Google popup.
+                  Create an account instantly with no email required.
                 </p>
               </div>
             </div>
@@ -622,14 +492,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <div className="flex items-center justify-between gap-2 pb-3 border-b border-zinc-800/80">
             <span className="text-xs font-medium text-zinc-400">
               {user
-                ? user.emailVerified
-                  ? 'Signed-in Profile'
-                  : 'Email Verification Required'
-                : resetMode
-                  ? 'Reset Password'
-                  : tab === 'login'
-                    ? 'Sign In'
-                    : 'Create Studio Account'}
+                ? 'Signed-in Profile'
+                : tab === 'login'
+                  ? 'Sign In'
+                  : 'Create Studio Account'}
             </span>
             <button
               type="button"
@@ -641,79 +507,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </button>
           </div>
 
-          {featureNotice && (!user || !user.emailVerified) && (
+          {featureNotice && !user && (
             <div className="mt-3 px-3 py-2 rounded-lg border border-amber-500/35 bg-amber-500/10 text-xs text-amber-200 leading-snug">
               {featureNotice}
             </div>
           )}
 
-          {user && !user.emailVerified ? (
-            /* Unverified Email/Password Account View */
-            <div className="py-5 space-y-5 flex-1">
-              <div className="p-4 rounded-lg border border-amber-500/30 bg-amber-500/10 space-y-2">
-                <div className="flex items-center gap-2 text-amber-300 text-xs font-semibold">
-                  <Mail className="w-4 h-4 shrink-0" />
-                  <span>Check your inbox to verify your email</span>
-                </div>
-                <p className="text-xs text-zinc-300 leading-relaxed">
-                  We sent a verification link to <span className="font-mono text-zinc-100">{user.email}</span>.
-                  {pendingUsername ? (
-                    <>
-                      {' '}
-                      Once verified, <span className="font-mono text-amber-300">@{pendingUsername}</span> and cloud project saving will activate automatically.
-                    </>
-                  ) : (
-                    ' Verify your email address to claim a unique @username and save cloud projects.'
-                  )}
-                </p>
-              </div>
-
-              {infoMsg && (
-                <p className="text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded-md px-3 py-2">
-                  {infoMsg}
-                </p>
-              )}
-              {errorMsg && (
-                <p className="text-xs text-red-400 bg-red-500/10 border border-red-500/30 rounded-md px-3 py-2">
-                  {errorMsg}
-                </p>
-              )}
-
-              <div className="space-y-2.5">
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={handleVerifyRefresh}
-                  className="w-full py-2.5 px-4 rounded-md bg-amber-400 text-zinc-950 hover:bg-amber-300 text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${submitting ? 'animate-spin' : ''}`} />
-                  <span>I&apos;ve Verified — Activate Account</span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={handleResendClick}
-                  className="w-full py-2 px-4 rounded-md border border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-zinc-500 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  Resend Verification Email
-                </button>
-              </div>
-
-              <div className="flex justify-end pt-3 border-t border-zinc-800/80">
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={handleLogout}
-                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-zinc-800 text-zinc-200 hover:bg-red-500/20 hover:text-red-300 border border-zinc-700 cursor-pointer"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>Sign Out</span>
-                </button>
-              </div>
-            </div>
-          ) : user ? (
-            /* Signed-In Verified Profile View */
+          {user ? (
+            /* Signed-In Profile View */
             <div className="py-4 space-y-4 flex-1">
               <div className="flex items-center gap-3.5 p-3.5 rounded-lg border border-zinc-800 bg-zinc-900/50">
                 {user.photoURL ? (
@@ -725,7 +526,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   />
                 ) : (
                   <div className="w-11 h-11 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-400 flex items-center justify-center text-sm font-bold shrink-0">
-                    {(studioUsername || studioDisplayName || user.email || 'K')[0].toUpperCase()}
+                    {(studioUsername || studioDisplayName || user.displayName || 'K')[0].toUpperCase()}
                   </div>
                 )}
                 <div className="min-w-0 flex-1">
@@ -733,13 +534,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     <p className="text-sm font-semibold text-zinc-100 truncate">
                       {studioDisplayName || user.displayName || 'KinoFrame Creator'}
                     </p>
-                    {studioUsername && (
-                      <span className="text-[11px] font-mono text-amber-400 shrink-0">
-                        @{studioUsername}
-                      </span>
-                    )}
                   </div>
-                  <p className="text-xs font-mono text-zinc-400 truncate">{user.email}</p>
+                  <p className="text-xs font-mono text-amber-400 truncate">
+                    {resolvedHandle}
+                  </p>
                 </div>
                 <div className="text-right shrink-0">
                   <p className="text-sm font-mono font-semibold text-amber-400 tabular-nums">
@@ -749,51 +547,49 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </div>
               </div>
 
-              {/* Unique Username Claim / Update */}
-              <form onSubmit={handleClaimOrUpdateHandle} className="space-y-1.5">
-                <label htmlFor="profile-username" className="block text-xs font-medium text-zinc-300">
-                  Unique Username Handle
-                </label>
-                <div className="flex items-center gap-2">
-                  <div className="relative flex-1">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono text-zinc-500">
-                      @
-                    </span>
-                    <input
-                      id="profile-username"
-                      type="text"
-                      maxLength={24}
-                      value={editUsername}
-                      onChange={(e) => setEditUsername(normalizeUsername(e.target.value))}
-                      placeholder="your_unique_handle"
-                      className="w-full pl-7 pr-3 py-2 text-xs font-mono bg-zinc-900 border border-zinc-700 focus:border-amber-500 rounded-md text-zinc-100 outline-none"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={
-                      submitting ||
-                      checkingHandle ||
-                      !editUsername.trim() ||
-                      editUsername === studioUsername ||
-                      Boolean(handleCheck && !handleCheck.available && !handleCheck.ownedBySelf)
-                    }
-                    className="px-3 py-2 text-xs font-medium rounded-md border border-zinc-700 bg-zinc-900 text-zinc-100 hover:border-amber-500 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                  >
-                    {savedHandleMsg ? (
-                      <span className="flex items-center gap-1 text-emerald-400">
-                        <Check className="w-3.5 h-3.5" />
-                        Saved
+              {!studioUsername && (
+                <form onSubmit={handleClaimHandle} className="space-y-1.5">
+                  <label htmlFor="profile-username" className="block text-xs font-medium text-zinc-300">
+                    Claim Unique Username
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <div className="relative flex-1">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono text-zinc-500">
+                        @
                       </span>
-                    ) : studioUsername ? (
-                      'Change'
-                    ) : (
-                      'Claim'
-                    )}
-                  </button>
-                </div>
-                {renderHandleStatus(editUsername)}
-              </form>
+                      <input
+                        id="profile-username"
+                        type="text"
+                        maxLength={24}
+                        value={editUsername}
+                        onChange={(e) => setEditUsername(normalizeUsername(e.target.value))}
+                        placeholder="your_unique_handle"
+                        className="w-full pl-7 pr-3 py-2 text-xs font-mono bg-zinc-900 border border-zinc-700 focus:border-amber-500 rounded-md text-zinc-100 outline-none"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={
+                        submitting ||
+                        checkingHandle ||
+                        !editUsername.trim() ||
+                        Boolean(handleCheck && !handleCheck.available && !handleCheck.ownedBySelf)
+                      }
+                      className="px-3 py-2 text-xs font-medium rounded-md border border-zinc-700 bg-zinc-900 text-zinc-100 hover:border-amber-500 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                    >
+                      {savedHandleMsg ? (
+                        <span className="flex items-center gap-1 text-emerald-400">
+                          <Check className="w-3.5 h-3.5" />
+                          Saved
+                        </span>
+                      ) : (
+                        'Claim'
+                      )}
+                    </button>
+                  </div>
+                  {renderHandleStatus(editUsername)}
+                </form>
+              )}
 
               {/* Studio Display Name */}
               <form onSubmit={handleSaveName} className="space-y-1.5">
@@ -833,17 +629,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </p>
               )}
 
-              <div className="flex items-center justify-between gap-2 pt-3 border-t border-zinc-800/80">
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={handleGoogleAction}
-                  className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-zinc-500 cursor-pointer disabled:opacity-50"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>Switch Google Account</span>
-                </button>
-
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-zinc-800/80">
                 <button
                   type="button"
                   disabled={submitting}
@@ -864,7 +650,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     type="button"
                     onClick={() => {
                       setTab('login');
-                      setResetMode(false);
                       setErrorMsg(null);
                       setInfoMsg(null);
                       setPassword('');
@@ -883,7 +668,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     type="button"
                     onClick={() => {
                       setTab('signup');
-                      setResetMode(false);
                       setErrorMsg(null);
                       setInfoMsg(null);
                       setPassword('');
@@ -901,63 +685,53 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </div>
 
                 {tab === 'login' ? (
-                  <form noValidate onSubmit={handleEmailLoginSubmit} className="space-y-3">
+                  <form noValidate onSubmit={handleLoginSubmit} className="space-y-3">
                     <div className="space-y-1">
-                      <label htmlFor="login-email" className="block text-xs font-medium text-zinc-300">
-                        Email
+                      <label htmlFor="login-username" className="block text-xs font-medium text-zinc-300">
+                        Username
                       </label>
-                      <input
-                        id="login-email"
-                        type="email"
-                        autoComplete="email"
-                        required
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="you@example.com"
-                        className="w-full px-3 py-2 text-xs bg-zinc-900 border border-zinc-700 focus:border-amber-500 rounded-md text-zinc-100 outline-none"
-                      />
+                      <div className="relative">
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono text-zinc-500">
+                          @
+                        </span>
+                        <input
+                          id="login-username"
+                          type="text"
+                          autoComplete="username"
+                          required
+                          value={loginIdentifier}
+                          onChange={(e) => setLoginIdentifier(e.target.value)}
+                          placeholder="alex_cuts"
+                          className="w-full pl-7 pr-3 py-2 text-xs font-mono bg-zinc-900 border border-zinc-700 focus:border-amber-500 rounded-md text-zinc-100 outline-none"
+                        />
+                      </div>
                     </div>
 
-                    {!resetMode && (
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between">
-                          <label htmlFor="login-password" className="block text-xs font-medium text-zinc-300">
-                            Password
-                          </label>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setResetMode(true);
-                              setErrorMsg(null);
-                              setInfoMsg(null);
-                            }}
-                            className="text-[11px] text-amber-400 hover:text-amber-300 cursor-pointer"
-                          >
-                            Forgot password?
-                          </button>
-                        </div>
-                        <div className="relative">
-                          <input
-                            id="login-password"
-                            type={showPassword ? 'text' : 'password'}
-                            autoComplete="current-password"
-                            required
-                            value={password}
-                            onChange={(e) => setPassword(e.target.value)}
-                            placeholder="Enter your password"
-                            className="w-full pl-3 pr-9 py-2 text-xs bg-zinc-900 border border-zinc-700 focus:border-amber-500 rounded-md text-zinc-100 outline-none"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setShowPassword((v) => !v)}
-                            aria-label={showPassword ? 'Hide password' : 'Show password'}
-                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-200 cursor-pointer"
-                          >
-                            {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                          </button>
-                        </div>
+                    <div className="space-y-1">
+                      <label htmlFor="login-password" className="block text-xs font-medium text-zinc-300">
+                        Password
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="login-password"
+                          type={showPassword ? 'text' : 'password'}
+                          autoComplete="current-password"
+                          required
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="Enter your password"
+                          className="w-full pl-3 pr-9 py-2 text-xs bg-zinc-900 border border-zinc-700 focus:border-amber-500 rounded-md text-zinc-100 outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword((v) => !v)}
+                          aria-label={showPassword ? 'Hide password' : 'Show password'}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-200 cursor-pointer"
+                        >
+                          {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        </button>
                       </div>
-                    )}
+                    </div>
 
                     <div className="flex items-center gap-2 pt-0.5">
                       <button
@@ -966,30 +740,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         className="flex-1 py-2 px-4 rounded-md bg-amber-400 text-zinc-950 hover:bg-amber-300 text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
                       >
                         <KeyRound className="w-3.5 h-3.5" />
-                        <span>
-                          {submitting
-                            ? 'Working...'
-                            : resetMode
-                              ? 'Send Reset Link'
-                              : 'Log In with Password'}
-                        </span>
+                        <span>{submitting ? 'Working...' : 'Log In with Password'}</span>
                       </button>
-                      {resetMode && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setResetMode(false);
-                            setErrorMsg(null);
-                          }}
-                          className="px-3 py-2 text-xs font-medium rounded-md border border-zinc-700 text-zinc-300 hover:text-zinc-100 cursor-pointer"
-                        >
-                          Cancel
-                        </button>
-                      )}
                     </div>
                   </form>
                 ) : (
-                  <form noValidate onSubmit={handleEmailSignupSubmit} className="space-y-3">
+                  <form noValidate onSubmit={handleSignupSubmit} className="space-y-3">
                     <div className="space-y-1">
                       <label htmlFor="signup-username" className="block text-xs font-medium text-zinc-300">
                         Unique Username
@@ -1001,6 +757,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         <input
                           id="signup-username"
                           type="text"
+                          autoComplete="username"
                           required
                           maxLength={24}
                           value={signupUsername}
@@ -1012,37 +769,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       {renderHandleStatus(signupUsername)}
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      <div className="space-y-1">
-                        <label htmlFor="signup-email" className="block text-xs font-medium text-zinc-300">
-                          Email
-                        </label>
-                        <input
-                          id="signup-email"
-                          type="email"
-                          autoComplete="email"
-                          required
-                          value={email}
-                          onChange={(e) => setEmail(e.target.value)}
-                          placeholder="you@example.com"
-                          className="w-full px-3 py-2 text-xs bg-zinc-900 border border-zinc-700 focus:border-amber-500 rounded-md text-zinc-100 outline-none"
-                        />
-                      </div>
-
-                      <div className="space-y-1">
-                        <label htmlFor="signup-creator-name" className="block text-xs font-medium text-zinc-300">
-                          Studio Name <span className="text-zinc-500">(opt.)</span>
-                        </label>
-                        <input
-                          id="signup-creator-name"
-                          type="text"
-                          maxLength={80}
-                          value={creatorName}
-                          onChange={(e) => setCreatorName(e.target.value)}
-                          placeholder="Alex Cuts"
-                          className="w-full px-3 py-2 text-xs bg-zinc-900 border border-zinc-700 focus:border-amber-500 rounded-md text-zinc-100 outline-none"
-                        />
-                      </div>
+                    <div className="space-y-1">
+                      <label htmlFor="signup-creator-name" className="block text-xs font-medium text-zinc-300">
+                        Studio Name <span className="text-zinc-500">(optional)</span>
+                      </label>
+                      <input
+                        id="signup-creator-name"
+                        type="text"
+                        maxLength={80}
+                        value={creatorName}
+                        onChange={(e) => setCreatorName(e.target.value)}
+                        placeholder="Alex Cuts"
+                        className="w-full px-3 py-2 text-xs bg-zinc-900 border border-zinc-700 focus:border-amber-500 rounded-md text-zinc-100 outline-none"
+                      />
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -1107,47 +846,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   </form>
                 )}
 
-                <div className="relative flex items-center py-0.5">
-                  <div className="flex-1 border-t border-zinc-800" />
-                  <span className="px-2.5 text-[10px] font-mono uppercase tracking-wider text-zinc-500">
-                    or
-                  </span>
-                  <div className="flex-1 border-t border-zinc-800" />
-                </div>
-
-                <button
-                  type="button"
-                  disabled={submitting || authLoading}
-                  onClick={handleGoogleAction}
-                  className="w-full py-2 px-4 rounded-md bg-zinc-50 text-zinc-950 hover:bg-amber-400 text-xs font-semibold flex items-center justify-center gap-2.5 transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                    <path
-                      fill="#4285F4"
-                      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-                    />
-                    <path
-                      fill="#34A853"
-                      d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.1.74-2.51 1.18-4.22 1.18-3.25 0-6-2.19-6.98-5.14H1.01v3.14C3.05 21.22 7.21 24 12 24Z"
-                    />
-                    <path
-                      fill="#FBBC05"
-                      d="M5.02 14.03a7.17 7.17 0 0 1 0-4.06V6.83H1.01a11.98 11.98 0 0 0 0 10.34l4.01-3.14Z"
-                    />
-                    <path
-                      fill="#EA4335"
-                      d="M12 4.83c1.8 0 3.41.62 4.68 1.83l3.51-3.51C18.07 1.19 15.3 0 12 0 7.21 0 3.05 2.78 1.01 6.83l4.01 3.14C6 7.02 8.75 4.83 12 4.83Z"
-                    />
-                  </svg>
-                  <span>
-                    {submitting
-                      ? 'Connecting to Google...'
-                      : tab === 'login'
-                        ? 'Continue with Google'
-                        : 'Create Account with Google'}
-                  </span>
-                </button>
-
                 {infoMsg && (
                   <p className="text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded-md px-3 py-2">
                     {infoMsg}
@@ -1169,7 +867,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   type="button"
                   onClick={() => {
                     setTab(tab === 'login' ? 'signup' : 'login');
-                    setResetMode(false);
                     setErrorMsg(null);
                     setInfoMsg(null);
                     setPassword('');

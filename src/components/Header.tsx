@@ -1,6 +1,7 @@
 import React from 'react';
 import { Menu, User as UserIcon } from 'lucide-react';
 import { User } from '../lib/firebase';
+import { formatDisplayHandle } from '../lib/projectsService';
 import { WorkspaceMode } from '../types/editor';
 
 interface HeaderProps {
@@ -25,11 +26,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenAuth,
 }) => {
   const shortName = user
-    ? studioUsername
-      ? `@${studioUsername}`
-      : !user.emailVerified
-        ? 'Verify Email'
-        : (studioDisplayName || user.displayName || user.email?.split('@')[0] || 'Account').split(' ')[0]
+    ? formatDisplayHandle(user, studioUsername, (studioDisplayName || user.displayName || 'Account').split(' ')[0])
     : null;
 
   const isInEditor = workspace === 'timeline' || workspace === 'photo';

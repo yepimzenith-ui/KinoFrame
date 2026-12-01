@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { User } from '../lib/firebase';
+import { formatDisplayHandle } from '../lib/projectsService';
 import { AspectRatioId, WorkspaceMode } from '../types/editor';
 
 interface StudioMenuProps {
@@ -66,11 +67,7 @@ export const StudioMenu: React.FC<StudioMenuProps> = ({
   const [photoSubOpen, setPhotoSubOpen] = useState<boolean>(false);
 
   const accountLabel = user
-    ? studioUsername
-      ? `@${studioUsername}`
-      : !user.emailVerified
-        ? 'Verify Email'
-        : user.displayName || user.email?.split('@')[0] || 'Account'
+    ? formatDisplayHandle(user, studioUsername, user.displayName || 'Account')
     : 'Log In / Sign Up';
 
   const renderMenuContent = (isDrawer: boolean) => (

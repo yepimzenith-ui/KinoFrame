@@ -28,7 +28,7 @@
         "email": {
           "type": "string",
           "format": "email",
-          "description": "Verified account email address.",
+          "description": "Account email or internal account identifier.",
           "minLength": 3,
           "maxLength": 160
         },

@@ -13,7 +13,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { User } from '../lib/firebase';
-import { SavedProjectRecord } from '../lib/projectsService';
+import { formatDisplayHandle, SavedProjectRecord } from '../lib/projectsService';
 import { AspectRatioId, MediaAsset } from '../types/editor';
 import { formatDurationShort } from '../utils/timecode';
 
@@ -168,17 +168,13 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                 <h2 className="text-base font-semibold text-zinc-50">Saved Projects</h2>
                 <p className="text-xs text-zinc-400">
                   {user
-                    ? user.emailVerified
-                      ? studioUsername
-                        ? `Synced as @${studioUsername} (${user.email})`
-                        : `Synced to ${user.email}`
-                      : `Verify ${user.email} to activate cloud project saving.`
+                    ? `Synced as ${formatDisplayHandle(user, studioUsername, user.displayName || 'your account')}`
                     : 'Sign in or create an account to save timelines, masks, keyframes, and photo grades.'}
                 </p>
               </div>
             </div>
 
-            {!authLoading && !user ? (
+            {!authLoading && !user && (
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
@@ -197,15 +193,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                   <span>Sign Up</span>
                 </button>
               </div>
-            ) : !authLoading && user && !user.emailVerified ? (
-              <button
-                type="button"
-                onClick={() => onOpenAuth('login')}
-                className="px-3.5 py-2 text-xs font-semibold rounded-md bg-amber-400 text-zinc-950 hover:bg-amber-300 transition-colors cursor-pointer shrink-0"
-              >
-                Verify Email
-              </button>
-            ) : null}
+            )}
           </div>
 
           {authLoading ? (
@@ -217,13 +205,6 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               <Cloud className="w-4 h-4 text-zinc-500 shrink-0" />
               <span>
                 Your saved sequences, masks, keyframed overlays, and custom LUT grades will appear here once signed in.
-              </span>
-            </div>
-          ) : !user.emailVerified ? (
-            <div className="flex items-center gap-2.5 py-1 text-xs text-amber-300">
-              <Cloud className="w-4 h-4 shrink-0" />
-              <span>
-                Click the verification link sent to {user.email}, then open your account menu to refresh and activate cloud saves.
               </span>
             </div>
           ) : savedProjects.length === 0 ? (

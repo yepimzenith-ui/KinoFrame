@@ -46,6 +46,61 @@ export const BLUEPRINT_LIMITS = {
 
 const ALLOWED_SEQUENCE_ASPECTS: AspectRatioId[] = ['16:9', '9:16', '1:1', '4:5', '2.39:1'];
 const PENDING_USERNAME_PREFIX = 'kinoframe_pending_username_';
+export const INTERNAL_AUTH_DOMAIN = 'users.kinoframe.app';
+
+export function resolveAuthIdentifier(rawInput: string): {
+  valid: boolean;
+  authEmail: string;
+  username?: string;
+  isLegacyEmail: boolean;
+  error?: string;
+} {
+  const trimmed = rawInput.trim();
+  if (!trimmed) {
+    return { valid: false, authEmail: '', isLegacyEmail: false, error: 'Enter your username.' };
+  }
+  if (!trimmed.startsWith('@') && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed)) {
+    return {
+      valid: true,
+      authEmail: trimmed.toLowerCase(),
+      isLegacyEmail: true,
+    };
+  }
+  const check = validateUsernameFormat(trimmed);
+  if (!check.valid) {
+    return {
+      valid: false,
+      authEmail: '',
+      isLegacyEmail: false,
+      error: check.error,
+    };
+  }
+  return {
+    valid: true,
+    authEmail: `${check.normalized}@${INTERNAL_AUTH_DOMAIN}`,
+    username: check.normalized,
+    isLegacyEmail: false,
+  };
+}
+
+export function formatDisplayHandle(
+  user: User | null,
+  studioUsername?: string,
+  studioDisplayName?: string
+): string {
+  if (!user) return '';
+  if (studioUsername) return `@${studioUsername}`;
+  if (
+    user.email &&
+    (user.email.endsWith(`@${INTERNAL_AUTH_DOMAIN}`) ||
+      user.email.endsWith('@accounts.kinoframe.local'))
+  ) {
+    return `@${user.email.split('@')[0]}`;
+  }
+  if (studioDisplayName) return studioDisplayName;
+  if (user.displayName) return user.displayName;
+  return 'Creator';
+}
 
 export interface SavedAudioClipRef {
   id: string;
