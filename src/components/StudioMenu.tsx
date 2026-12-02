@@ -11,16 +11,12 @@ import {
   Plus,
   Scissors,
   Upload,
-  User as UserIcon,
   X,
 } from 'lucide-react';
-import { formatDisplayHandle, User } from '../lib/projectsService';
 import { AspectRatioId, WorkspaceMode } from '../types/editor';
 
 interface StudioMenuProps {
   workspace: WorkspaceMode;
-  user: User | null;
-  studioUsername?: string;
   chosenAspect: AspectRatioId;
   mobileOpen: boolean;
   onCloseMobile: () => void;
@@ -33,7 +29,6 @@ interface StudioMenuProps {
   onOpenPhotoCutout?: () => void;
   onOpenOverlays: () => void;
   onOpenPresets: () => void;
-  onOpenAuth: (tab?: 'login' | 'signup') => void;
 }
 
 const ASPECT_LIST: { id: AspectRatioId; label: string }[] = [
@@ -46,8 +41,6 @@ const ASPECT_LIST: { id: AspectRatioId; label: string }[] = [
 
 export const StudioMenu: React.FC<StudioMenuProps> = ({
   workspace,
-  user,
-  studioUsername,
   chosenAspect,
   mobileOpen,
   onCloseMobile,
@@ -60,14 +53,9 @@ export const StudioMenu: React.FC<StudioMenuProps> = ({
   onOpenPhotoCutout,
   onOpenOverlays,
   onOpenPresets,
-  onOpenAuth,
 }) => {
   const [videoSubOpen, setVideoSubOpen] = useState<boolean>(false);
   const [photoSubOpen, setPhotoSubOpen] = useState<boolean>(false);
-
-  const accountLabel = user
-    ? formatDisplayHandle(user, studioUsername, user.displayName || 'Account')
-    : 'Log In / Sign Up';
 
   const renderMenuContent = (isDrawer: boolean) => (
     <div className="h-full flex flex-col justify-between p-3.5 bg-zinc-950 text-zinc-100 select-none">
@@ -308,21 +296,6 @@ export const StudioMenu: React.FC<StudioMenuProps> = ({
             <span>Import Media</span>
           </button>
         </nav>
-      </div>
-
-      {/* Bottom Account Control */}
-      <div className="pt-3 border-t border-zinc-800/80">
-        <button
-          type="button"
-          onClick={() => {
-            onOpenAuth('login');
-            onCloseMobile();
-          }}
-          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg border border-zinc-800 bg-zinc-900/60 hover:border-amber-500/60 text-xs font-medium text-zinc-200 transition-colors cursor-pointer"
-        >
-          <UserIcon className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-          <span className="truncate">{accountLabel}</span>
-        </button>
       </div>
     </div>
   );

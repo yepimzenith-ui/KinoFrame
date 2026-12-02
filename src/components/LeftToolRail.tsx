@@ -9,7 +9,6 @@ import {
   Image as ImageIcon,
   Lasso,
   Layers,
-  Lock,
   MousePointerClick,
   Music,
   Paintbrush,
@@ -61,7 +60,6 @@ interface LeftToolRailProps {
   activeTab: LeftDrawerTab;
   drawerOpen: boolean;
   workspace: WorkspaceMode;
-  isAuthenticated: boolean;
   assets: MediaAsset[];
   activeAssetId: string;
   audioAssets: AudioAsset[];
@@ -75,7 +73,6 @@ interface LeftToolRailProps {
   fileInputRef: React.RefObject<HTMLInputElement | null>;
   onChangeTab: (tab: LeftDrawerTab) => void;
   onToggleDrawer: () => void;
-  onRequireAuth: (reason: string) => void;
   onSelectAsset: (assetId: string) => void;
   onAddToTimeline: (assetId: string) => void;
   onImportFiles: (files: FileList) => void;
@@ -110,7 +107,6 @@ export const LeftToolRail: React.FC<LeftToolRailProps> = ({
   activeTab,
   drawerOpen,
   workspace,
-  isAuthenticated,
   assets,
   activeAssetId,
   audioAssets,
@@ -124,7 +120,6 @@ export const LeftToolRail: React.FC<LeftToolRailProps> = ({
   fileInputRef,
   onChangeTab,
   onToggleDrawer,
-  onRequireAuth,
   onSelectAsset,
   onAddToTimeline,
   onImportFiles,
@@ -176,16 +171,15 @@ export const LeftToolRail: React.FC<LeftToolRailProps> = ({
     label: string;
     icon: React.ReactNode;
     timelineOnly?: boolean;
-    requiresAuth?: boolean;
   }[] = [
     { id: 'media', label: 'Media', icon: <Layers className="w-4 h-4" /> },
     { id: 'cutout', label: 'BG Remove', icon: <Scissors className="w-4 h-4" /> },
     { id: 'overlays', label: 'Overlays', icon: <Blend className="w-4 h-4" /> },
     { id: 'audio', label: 'Audio', icon: <Music className="w-4 h-4" />, timelineOnly: true },
     { id: 'text', label: 'Text', icon: <Type className="w-4 h-4" /> },
-    { id: 'masks', label: 'Masks', icon: <CircleDot className="w-4 h-4" />, requiresAuth: true },
-    { id: 'stickers', label: 'Stickers', icon: <Sticker className="w-4 h-4" />, timelineOnly: true, requiresAuth: true },
-    { id: 'effects', label: 'Effects', icon: <Sparkles className="w-4 h-4" />, requiresAuth: true },
+    { id: 'masks', label: 'Masks', icon: <CircleDot className="w-4 h-4" /> },
+    { id: 'stickers', label: 'Stickers', icon: <Sticker className="w-4 h-4" />, timelineOnly: true },
+    { id: 'effects', label: 'Effects', icon: <Sparkles className="w-4 h-4" /> },
   ];
 
   const railItems =
@@ -224,7 +218,6 @@ export const LeftToolRail: React.FC<LeftToolRailProps> = ({
       >
         {railItems.map((item) => {
           const active = drawerOpen && activeTab === item.id;
-          const locked = Boolean(item.requiresAuth && !isAuthenticated);
           return (
             <button
               key={item.id}
@@ -242,9 +235,6 @@ export const LeftToolRail: React.FC<LeftToolRailProps> = ({
                   : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900'
               }`}
             >
-              {locked && (
-                <Lock className="w-2.5 h-2.5 text-amber-400 absolute top-1 right-1.5" aria-hidden="true" />
-              )}
               {item.icon}
               <span className="text-[10px] font-medium whitespace-nowrap">{item.label}</span>
             </button>
@@ -1596,32 +1586,12 @@ export const LeftToolRail: React.FC<LeftToolRailProps> = ({
                 </p>
               </div>
               <div className="flex-1 overflow-y-auto studio-scroll p-3 space-y-5">
-                {!isAuthenticated && (
-                  <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                      <span className="text-[11px] text-amber-200 leading-tight">
-                        Log in to unlock Shape Masks & Overlays
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onRequireAuth('Sign in or create an account to use Shape Masks & Matte Overlays.')
-                      }
-                      className="px-2.5 py-1 text-[11px] font-semibold rounded bg-amber-400 text-zinc-950 hover:bg-amber-300 shrink-0 cursor-pointer"
-                    >
-                      Log In
-                    </button>
-                  </div>
-                )}
-
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-medium text-zinc-300">
                       {workspace === 'timeline' ? 'Selected Clip Mask' : 'Photo Shape Mask'}
                     </span>
-                    {currentMaskShape !== 'none' && isAuthenticated && (
+                    {currentMaskShape !== 'none' && (
                       <button
                         type="button"
                         onClick={() => onApplyShapeMask('none')}
@@ -1638,13 +1608,7 @@ export const LeftToolRail: React.FC<LeftToolRailProps> = ({
                         <button
                           key={m.id}
                           type="button"
-                          onClick={() => {
-                            if (!isAuthenticated) {
-                              onRequireAuth(`Sign in or create an account to apply the ${m.label} Shape Mask.`);
-                              return;
-                            }
-                            onApplyShapeMask(active ? 'none' : m.id);
-                          }}
+                          onClick={() => onApplyShapeMask(active ? 'none' : m.id)}
                           className={`rounded-lg border p-2.5 text-left transition-colors cursor-pointer ${
                             active
                               ? 'border-amber-500 bg-amber-500/15 text-zinc-50'
@@ -1653,7 +1617,6 @@ export const LeftToolRail: React.FC<LeftToolRailProps> = ({
                         >
                           <div className="flex items-center justify-between gap-1">
                             <span className="text-xs font-semibold">{m.label}</span>
-                            {!isAuthenticated && <Lock className="w-3 h-3 text-amber-400/80 shrink-0" />}
                           </div>
                           <div className="text-[10px] text-zinc-500 leading-snug mt-0.5">
                             {m.desc}
@@ -1677,13 +1640,7 @@ export const LeftToolRail: React.FC<LeftToolRailProps> = ({
                         <button
                           key={preset.id}
                           type="button"
-                          onClick={() => {
-                            if (!isAuthenticated) {
-                              onRequireAuth(`Sign in or create an account to add the ${preset.name} Mask Overlay.`);
-                              return;
-                            }
-                            onAddMaskOverlay(preset.id);
-                          }}
+                          onClick={() => onAddMaskOverlay(preset.id)}
                           className="w-full rounded-lg border border-zinc-800 bg-zinc-900/60 hover:border-amber-500 p-2.5 text-left transition-colors cursor-pointer flex items-center justify-between gap-2"
                         >
                           <div className="min-w-0">
@@ -1692,11 +1649,7 @@ export const LeftToolRail: React.FC<LeftToolRailProps> = ({
                               {preset.desc}
                             </div>
                           </div>
-                          {!isAuthenticated ? (
-                            <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                          ) : (
-                            <span className="text-[11px] text-amber-400 shrink-0">+ Add</span>
-                          )}
+                          <span className="text-[11px] text-amber-400 shrink-0">+ Add</span>
                         </button>
                       ))}
                     </div>
@@ -1715,42 +1668,16 @@ export const LeftToolRail: React.FC<LeftToolRailProps> = ({
                 </p>
               </div>
               <div className="flex-1 overflow-y-auto studio-scroll p-3 space-y-3">
-                {!isAuthenticated && (
-                  <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                      <span className="text-[11px] text-amber-200 leading-tight">
-                        Log in to unlock Stickers & HUD Overlays
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onRequireAuth('Sign in or create an account to add Graphic Stickers & HUD Overlays.')
-                      }
-                      className="px-2.5 py-1 text-[11px] font-semibold rounded bg-amber-400 text-zinc-950 hover:bg-amber-300 shrink-0 cursor-pointer"
-                    >
-                      Log In
-                    </button>
-                  </div>
-                )}
                 <div className="grid grid-cols-2 gap-2 content-start">
                   {STICKER_OPTIONS.map((st) => (
                     <button
                       key={st.id}
                       type="button"
-                      onClick={() => {
-                        if (!isAuthenticated) {
-                          onRequireAuth(`Sign in or create an account to add the ${st.label} graphic overlay.`);
-                          return;
-                        }
-                        onAddSticker(st.id);
-                      }}
+                      onClick={() => onAddSticker(st.id)}
                       className="rounded-lg border border-zinc-800 bg-zinc-900/60 hover:border-amber-500 p-2.5 text-left transition-colors cursor-pointer space-y-1"
                     >
                       <div className="flex items-center justify-between gap-1">
                         <span className="text-xs font-semibold text-zinc-100">{st.label}</span>
-                        {!isAuthenticated && <Lock className="w-3 h-3 text-amber-400/80 shrink-0" />}
                       </div>
                       <div className="text-[10px] text-zinc-500 leading-snug">{st.desc}</div>
                     </button>
@@ -1769,27 +1696,6 @@ export const LeftToolRail: React.FC<LeftToolRailProps> = ({
                 </p>
               </div>
               <div className="flex-1 overflow-y-auto studio-scroll p-3 space-y-2">
-                {!isAuthenticated && (
-                  <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 flex items-center justify-between gap-2 mb-1">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                      <span className="text-[11px] text-amber-200 leading-tight">
-                        Log in to apply Visual Effects
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onRequireAuth(
-                          'Sign in or create a free account to apply Visual Effects like Camera Shake, Chromatic Split, Halation, and 35mm Grain.'
-                        )
-                      }
-                      className="px-2.5 py-1 text-[11px] font-semibold rounded bg-amber-400 text-zinc-950 hover:bg-amber-300 shrink-0 cursor-pointer"
-                    >
-                      Log In
-                    </button>
-                  </div>
-                )}
                 {[
                   ...(workspace === 'timeline'
                     ? [
@@ -1937,13 +1843,7 @@ export const LeftToolRail: React.FC<LeftToolRailProps> = ({
                   <button
                     key={fx.label}
                     type="button"
-                    onClick={() => {
-                      if (!isAuthenticated) {
-                        onRequireAuth(`Sign in or create an account to use the ${fx.label} effect.`);
-                        return;
-                      }
-                      fx.onClick();
-                    }}
+                    onClick={fx.onClick}
                     className={`w-full rounded-lg border p-3 text-left transition-colors cursor-pointer flex items-center justify-between gap-2 ${
                       fx.active
                         ? 'border-amber-500 bg-amber-500/10 text-zinc-50'
@@ -1954,13 +1854,9 @@ export const LeftToolRail: React.FC<LeftToolRailProps> = ({
                       <div className="text-xs font-semibold">{fx.label}</div>
                       <div className="text-[11px] text-zinc-500 mt-0.5">{fx.desc}</div>
                     </div>
-                    {!isAuthenticated ? (
-                      <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                    ) : (
-                      <span className="text-[11px] font-mono text-amber-400 shrink-0">
-                        {'statusText' in fx && fx.statusText ? fx.statusText : fx.active ? 'ON' : 'OFF'}
-                      </span>
-                    )}
+                    <span className="text-[11px] font-mono text-amber-400 shrink-0">
+                      {'statusText' in fx && fx.statusText ? fx.statusText : fx.active ? 'ON' : 'OFF'}
+                    </span>
                   </button>
                 ))}
               </div>

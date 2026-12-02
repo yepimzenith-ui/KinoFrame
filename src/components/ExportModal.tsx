@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, Download, Film, Image as ImageIcon, Loader2, Lock, X } from 'lucide-react';
+import { CheckCircle2, Download, Film, Image as ImageIcon, Loader2, X } from 'lucide-react';
 import { ASPECT_RATIO_OPTIONS } from '../data/presets';
 import {
   AspectRatioId,
@@ -19,7 +19,6 @@ import { clamp } from '../utils/timecode';
 
 interface ExportModalProps {
   isOpen: boolean;
-  isAuthenticated: boolean;
   workspace: WorkspaceMode;
   projectName: string;
   activeAsset: MediaAsset | null;
@@ -33,7 +32,6 @@ interface ExportModalProps {
   audioClips: AudioClip[];
   sequenceAspect: AspectRatioId;
   totalDuration: number;
-  onRequireAuth: (reason: string) => void;
   onClose: () => void;
 }
 
@@ -42,7 +40,6 @@ type VideoCodecChoice = 'auto' | 'vp9' | 'vp8';
 
 export const ExportModal: React.FC<ExportModalProps> = ({
   isOpen,
-  isAuthenticated,
   workspace,
   projectName,
   activeAsset,
@@ -56,12 +53,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   audioClips,
   sequenceAspect,
   totalDuration,
-  onRequireAuth,
   onClose,
 }) => {
   const [exportScope, setExportScope] = useState<VideoExportScope>('full-timeline');
   const [targetAspect, setTargetAspect] = useState<AspectRatioId>(sequenceAspect);
-  const [videoScale, setVideoScale] = useState<'720p' | '1080p'>(isAuthenticated ? '1080p' : '720p');
+  const [videoScale, setVideoScale] = useState<'720p' | '1080p'>('1080p');
   const [videoCodec, setVideoCodec] = useState<VideoCodecChoice>('auto');
   const [includeAudio, setIncludeAudio] = useState<boolean>(true);
 
@@ -87,10 +83,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       ) {
         setPhotoFormat('image/png');
       }
-      if (!isAuthenticated) {
-        setVideoScale('720p');
-        setPhotoMaxEdge(1200);
-      }
       const slug = (projectName || activeAsset?.name || 'kinoframe-export')
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
@@ -105,7 +97,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     }
   }, [
     isOpen,
-    isAuthenticated,
     sequenceAspect,
     projectName,
     activeAsset,
@@ -673,21 +664,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 </label>
                 <div className="grid grid-cols-3 gap-2">
                   {[
-                    { edge: 0, label: 'Original', locked: !isAuthenticated },
-                    { edge: 2400, label: '2400px', locked: !isAuthenticated },
-                    { edge: 1200, label: '1200px Web', locked: false },
+                    { edge: 0, label: 'Original' },
+                    { edge: 2400, label: '2400px' },
+                    { edge: 1200, label: '1200px Web' },
                   ].map((sz) => (
                     <button
                       key={sz.edge}
                       type="button"
-                      onClick={() => {
-                        if (sz.locked) {
-                          onClose();
-                          onRequireAuth(`Sign in or create an account to export at ${sz.label} resolution.`);
-                          return;
-                        }
-                        setPhotoMaxEdge(sz.edge);
-                      }}
+                      onClick={() => setPhotoMaxEdge(sz.edge)}
                       className={`py-1.5 text-xs font-mono rounded-md border transition-colors cursor-pointer flex items-center justify-center gap-1 ${
                         photoMaxEdge === sz.edge
                           ? 'border-amber-500 bg-amber-500/15 text-amber-300'
@@ -695,7 +679,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                       }`}
                     >
                       <span>{sz.label}</span>
-                      {sz.locked && <Lock className="w-2.5 h-2.5 text-amber-400 shrink-0" />}
                     </button>
                   ))}
                 </div>
@@ -749,32 +732,21 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     Resolution
                   </label>
                   <div className="grid grid-cols-2 gap-1.5">
-                    {(['720p', '1080p'] as const).map((res) => {
-                      const locked = res === '1080p' && !isAuthenticated;
-                      return (
-                        <button
-                          key={res}
-                          type="button"
-                          disabled={exporting}
-                          onClick={() => {
-                            if (locked) {
-                              onClose();
-                              onRequireAuth('Sign in or create an account to unlock 1080p HD Video Export.');
-                              return;
-                            }
-                            setVideoScale(res);
-                          }}
-                          className={`py-2 text-xs font-mono rounded-md border transition-colors cursor-pointer flex items-center justify-center gap-1 ${
-                            videoScale === res
-                              ? 'border-amber-500 bg-amber-500/15 text-amber-300'
-                              : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700'
-                          }`}
-                        >
-                          <span>{res}</span>
-                          {locked && <Lock className="w-2.5 h-2.5 text-amber-400 shrink-0" />}
-                        </button>
-                      );
-                    })}
+                    {(['720p', '1080p'] as const).map((res) => (
+                      <button
+                        key={res}
+                        type="button"
+                        disabled={exporting}
+                        onClick={() => setVideoScale(res)}
+                        className={`py-2 text-xs font-mono rounded-md border transition-colors cursor-pointer flex items-center justify-center gap-1 ${
+                          videoScale === res
+                            ? 'border-amber-500 bg-amber-500/15 text-amber-300'
+                            : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700'
+                        }`}
+                      >
+                        <span>{res}</span>
+                      </button>
+                    ))}
                   </div>
                 </div>
 

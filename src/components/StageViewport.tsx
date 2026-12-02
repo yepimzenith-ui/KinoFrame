@@ -9,7 +9,6 @@ import {
   HelpCircle,
   Lasso,
   Layers,
-  Lock,
   Magnet,
   Maximize2,
   MousePointerClick,
@@ -50,7 +49,6 @@ import { clamp } from '../utils/timecode';
 
 interface StageViewportProps {
   workspace: WorkspaceMode;
-  isAuthenticated?: boolean;
   canvasRef: React.RefObject<HTMLCanvasElement | null>;
   originalCanvasRef: React.RefObject<HTMLCanvasElement | null>;
   canvasWidth: number;
@@ -148,7 +146,6 @@ interface StageViewportProps {
 
 export const StageViewport: React.FC<StageViewportProps> = ({
   workspace,
-  isAuthenticated = false,
   canvasRef,
   originalCanvasRef,
   canvasWidth,
@@ -638,7 +635,6 @@ export const StageViewport: React.FC<StageViewportProps> = ({
           >
             <CircleDot className="w-3.5 h-3.5" />
             <span>Mask</span>
-            {!isAuthenticated && <Lock className="w-2.5 h-2.5 text-amber-400" />}
           </button>
 
           <button

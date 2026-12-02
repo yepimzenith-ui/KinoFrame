@@ -1,28 +1,25 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Lock, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { DEFAULT_COLOR_GRADE, FILM_PRESETS, SAMPLE_MEDIA_ASSETS } from '../data/presets';
 import { EditDocument, FilmPreset } from '../types/editor';
 import { renderFrameToCanvas } from '../utils/renderEngine';
 
 interface PresetsGalleryProps {
   isOpen: boolean;
-  isAuthenticated: boolean;
   activePresetId: string;
   sourceElement: HTMLImageElement | HTMLVideoElement | null;
   baseEdits: EditDocument;
   onApplyPreset: (presetId: string) => void;
-  onRequireAuth: (reason: string) => void;
   onClose: () => void;
 }
 
 const PresetPreviewCard: React.FC<{
   preset: FilmPreset;
   isActive: boolean;
-  isLocked: boolean;
   sourceElement: HTMLImageElement | HTMLVideoElement | null;
   baseEdits: EditDocument;
   onSelect: () => void;
-}> = ({ preset, isActive, isLocked, sourceElement, baseEdits, onSelect }) => {
+}> = ({ preset, isActive, sourceElement, baseEdits, onSelect }) => {
   const thumbCanvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -57,12 +54,6 @@ const PresetPreviewCard: React.FC<{
     >
       <div className="relative aspect-video w-full bg-zinc-950 overflow-hidden">
         <canvas ref={thumbCanvasRef} width={320} height={180} className="w-full h-full block" />
-        {isLocked && (
-          <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded bg-zinc-950/85 border border-zinc-700 text-[10px] font-medium text-amber-300 flex items-center gap-1">
-            <Lock className="w-2.5 h-2.5" />
-            <span>Sign in</span>
-          </span>
-        )}
       </div>
       <div className="p-3">
         <div className="flex items-center justify-between gap-2">
@@ -79,12 +70,10 @@ const PresetPreviewCard: React.FC<{
 
 export const PresetsGallery: React.FC<PresetsGalleryProps> = ({
   isOpen,
-  isAuthenticated,
   activePresetId,
   sourceElement,
   baseEdits,
   onApplyPreset,
-  onRequireAuth,
   onClose,
 }) => {
   const [fallbackImg, setFallbackImg] = useState<HTMLImageElement | null>(null);
@@ -108,26 +97,12 @@ export const PresetsGallery: React.FC<PresetsGalleryProps> = ({
           <div>
             <h2 className="text-base font-semibold text-zinc-50">Film Stock Presets</h2>
             <p className="text-xs text-zinc-400 mt-0.5">
-              {!isAuthenticated
-                ? 'Log in to apply Film Stock Presets to your clips and photos.'
-                : sourceElement
-                  ? 'Live previews rendered from your active frame'
-                  : 'Preview looks before applying to your clip or photo'}
+              {sourceElement
+                ? 'Live previews rendered from your active frame'
+                : 'Preview looks before applying to your clip or photo'}
             </p>
           </div>
           <div className="flex items-center gap-2">
-            {!isAuthenticated && (
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onRequireAuth('Sign in or create a free account to apply Film Stock Presets.');
-                }}
-                className="px-3 py-1.5 text-xs font-semibold rounded-md bg-amber-400 text-zinc-950 hover:bg-amber-300 transition-colors cursor-pointer whitespace-nowrap"
-              >
-                Log In to Unlock
-              </button>
-            )}
             <button
               type="button"
               onClick={onClose}
@@ -145,15 +120,9 @@ export const PresetsGallery: React.FC<PresetsGalleryProps> = ({
               key={preset.id}
               preset={preset}
               isActive={activePresetId === preset.id}
-              isLocked={!isAuthenticated}
               sourceElement={previewSource}
               baseEdits={baseEdits}
               onSelect={() => {
-                if (!isAuthenticated) {
-                  onClose();
-                  onRequireAuth(`Sign in to apply the ${preset.name} Film Stock Preset.`);
-                  return;
-                }
                 onApplyPreset(preset.id);
                 onClose();
               }}

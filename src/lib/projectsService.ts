@@ -9,24 +9,15 @@ import {
   TimelineOverlayItem,
 } from '../types/editor';
 import { clamp } from '../utils/timecode';
-
-export interface StudioUser {
-  uid: string;
-  username: string;
-  displayName: string;
-  photoURL: string | null;
-  email?: string | null;
-}
-
-export type User = StudioUser;
+import {
+  localDeleteWorkspaceProject,
+  localFetchWorkspaceProjects,
+  localSaveWorkspaceProject,
+} from './localStudioStore';
 
 export const BLUEPRINT_LIMITS = {
   MAX_ID_LEN: 128,
   ID_REGEX: /^[a-zA-Z0-9_-]+$/,
-  USERNAME_MIN: 3,
-  USERNAME_MAX: 24,
-  USERNAME_REGEX: /^[a-z0-9_-]{3,24}$/,
-  MAX_DISPLAY_NAME: 80,
   MAX_PROJECT_NAME: 100,
   MIN_BPM: 40,
   MAX_BPM: 240,
@@ -39,17 +30,28 @@ export const BLUEPRINT_LIMITS = {
 
 const ALLOWED_SEQUENCE_ASPECTS: AspectRatioId[] = ['16:9', '9:16', '1:1', '4:5', '2.39:1'];
 
-// Kept solely in JS memory (never localStorage/sessionStorage) as an iframe fallback alongside the HttpOnly cookie.
-let inMemorySessionToken: string | null = null;
+let backendStaticFallback = false;
+
+class BackendUnavailableError extends Error {
+  constructor() {
+    super('Backend API route unavailable in static hosting mode.');
+    this.name = 'BackendUnavailableError';
+  }
+}
+
+function isBackendUnavailable(err: unknown): boolean {
+  return err instanceof BackendUnavailableError;
+}
 
 async function apiRequest<T>(url: string, init?: RequestInit): Promise<T> {
+  if (backendStaticFallback) {
+    throw new BackendUnavailableError();
+  }
+
   const headers = new Headers(init?.headers || {});
   headers.set('X-Requested-With', 'XMLHttpRequest');
   if (init?.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
-  }
-  if (inMemorySessionToken && !headers.has('Authorization')) {
-    headers.set('Authorization', `Bearer ${inMemorySessionToken}`);
   }
 
   let response: Response;
@@ -63,16 +65,40 @@ async function apiRequest<T>(url: string, init?: RequestInit): Promise<T> {
     throw new Error('Unable to reach the KinoFrame server. Check your connection and try again.');
   }
 
+  if (response.status === 404 || response.status === 405 || response.status === 501) {
+    const contentType = response.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      backendStaticFallback = true;
+      throw new BackendUnavailableError();
+    }
+    if (response.status === 405 || response.status === 501) {
+      backendStaticFallback = true;
+      throw new BackendUnavailableError();
+    }
+  }
+
+  const contentType = response.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    backendStaticFallback = true;
+    throw new BackendUnavailableError();
+  }
+
   let data: unknown = null;
   try {
     data = await response.json();
   } catch {
-    data = null;
+    backendStaticFallback = true;
+    throw new BackendUnavailableError();
+  }
+
+  if (data === null || typeof data !== 'object') {
+    backendStaticFallback = true;
+    throw new BackendUnavailableError();
   }
 
   if (!response.ok) {
     const errMsg =
-      data && typeof data === 'object' && 'error' in data && typeof (data as { error?: unknown }).error === 'string'
+      'error' in data && typeof (data as { error?: unknown }).error === 'string'
         ? (data as { error: string }).error
         : `Request failed (${response.status}).`;
     throw new Error(errMsg);
@@ -113,20 +139,6 @@ export interface SavedProjectRecord {
   createdAtMs: number;
 }
 
-export interface UsernameAvailabilityResult {
-  available: boolean;
-  normalized: string;
-  ownedBySelf?: boolean;
-  reason?: string;
-}
-
-export interface AuthSessionResponse {
-  user: StudioUser | null;
-  studioDisplayName: string;
-  studioUsername: string;
-  sessionToken?: string;
-}
-
 function stripUndefined<T>(value: T): T {
   if (Array.isArray(value)) {
     return value.map((item) => stripUndefined(item)) as unknown as T;
@@ -146,148 +158,6 @@ function stripUndefined<T>(value: T): T {
 function sanitizeSafeId(raw: string, fallback: string): string {
   const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, BLUEPRINT_LIMITS.MAX_ID_LEN);
   return cleaned.length >= 1 ? cleaned : fallback;
-}
-
-export function normalizeUsername(raw: string): string {
-  return raw.trim().replace(/^@+/, '').toLowerCase();
-}
-
-export function validateUsernameFormat(raw: string): {
-  valid: boolean;
-  normalized: string;
-  error?: string;
-} {
-  const normalized = normalizeUsername(raw);
-  if (!normalized) {
-    return { valid: false, normalized, error: 'Enter a username.' };
-  }
-  if (normalized.length < BLUEPRINT_LIMITS.USERNAME_MIN) {
-    return {
-      valid: false,
-      normalized,
-      error: `Username must be at least ${BLUEPRINT_LIMITS.USERNAME_MIN} characters.`,
-    };
-  }
-  if (normalized.length > BLUEPRINT_LIMITS.USERNAME_MAX) {
-    return {
-      valid: false,
-      normalized,
-      error: `Username must be ${BLUEPRINT_LIMITS.USERNAME_MAX} characters or fewer.`,
-    };
-  }
-  if (!BLUEPRINT_LIMITS.USERNAME_REGEX.test(normalized)) {
-    return {
-      valid: false,
-      normalized,
-      error: 'Use only lowercase letters, numbers, underscores (_), or hyphens (-).',
-    };
-  }
-  return { valid: true, normalized };
-}
-
-export function resolveAuthIdentifier(rawInput: string): {
-  valid: boolean;
-  username: string;
-  error?: string;
-} {
-  const check = validateUsernameFormat(rawInput);
-  if (!check.valid) {
-    return {
-      valid: false,
-      username: check.normalized,
-      error: check.error,
-    };
-  }
-  return {
-    valid: true,
-    username: check.normalized,
-  };
-}
-
-export function formatDisplayHandle(
-  user: StudioUser | null,
-  studioUsername?: string,
-  studioDisplayName?: string
-): string {
-  if (!user) return '';
-  if (studioUsername) return `@${studioUsername}`;
-  if (user.username) return `@${user.username}`;
-  if (studioDisplayName) return studioDisplayName;
-  if (user.displayName) return user.displayName;
-  return 'Creator';
-}
-
-export async function fetchSession(): Promise<AuthSessionResponse> {
-  return apiRequest<AuthSessionResponse>('/api/auth/session');
-}
-
-export async function checkUsernameAvailability(
-  rawUsername: string
-): Promise<UsernameAvailabilityResult> {
-  const format = validateUsernameFormat(rawUsername);
-  if (!format.valid) {
-    return {
-      available: false,
-      normalized: format.normalized,
-      reason: format.error,
-    };
-  }
-
-  try {
-    return await apiRequest<UsernameAvailabilityResult>(
-      `/api/auth/username-available?username=${encodeURIComponent(format.normalized)}`
-    );
-  } catch {
-    return {
-      available: false,
-      normalized: format.normalized,
-      reason: 'Unable to verify username right now.',
-    };
-  }
-}
-
-export async function signUpWithUsername(input: {
-  username: string;
-  password: string;
-  displayName?: string;
-}): Promise<AuthSessionResponse> {
-  const res = await apiRequest<AuthSessionResponse>('/api/auth/signup', {
-    method: 'POST',
-    body: JSON.stringify(input),
-  });
-  if (res.sessionToken) {
-    inMemorySessionToken = res.sessionToken;
-  }
-  return res;
-}
-
-export async function loginWithUsername(
-  identifier: string,
-  password: string
-): Promise<AuthSessionResponse> {
-  const res = await apiRequest<AuthSessionResponse>('/api/auth/login', {
-    method: 'POST',
-    body: JSON.stringify({ identifier, password }),
-  });
-  if (res.sessionToken) {
-    inMemorySessionToken = res.sessionToken;
-  }
-  return res;
-}
-
-export async function updateStudioDisplayName(displayName: string): Promise<AuthSessionResponse> {
-  return apiRequest<AuthSessionResponse>('/api/auth/profile', {
-    method: 'PATCH',
-    body: JSON.stringify({ displayName }),
-  });
-}
-
-export async function logoutSession(): Promise<void> {
-  try {
-    await apiRequest<{ ok: boolean }>('/api/auth/logout', { method: 'POST' });
-  } finally {
-    inMemorySessionToken = null;
-  }
 }
 
 export interface SaveProjectInput {
@@ -355,39 +225,61 @@ export async function saveProjectToServer(
         : fallbackSample
       : firstSampleInClips || fallbackSample;
 
-  return apiRequest<{ projectId: string; name: string }>('/api/projects', {
-    method: 'POST',
-    body: JSON.stringify({
-      existingProjectId: input.existingProjectId || null,
-      name: cleanName,
-      mode: input.mode,
-      sequenceAspect: safeAspect,
-      beatBpm: Math.round(
-        clamp(input.beatBpm || 120, BLUEPRINT_LIMITS.MIN_BPM, BLUEPRINT_LIMITS.MAX_BPM)
-      ),
-      activeAssetId,
-      previewAssetId,
-      clipCount: Math.round(safeClips.length),
-      totalDuration: Number(
-        clamp(input.totalDuration || 0, 0, BLUEPRINT_LIMITS.MAX_DURATION).toFixed(2)
-      ),
-      clips: safeClips,
-      globalOverlays: safeOverlays,
-      audioClips: safeAudioClips,
-      photoEdits: safePhotoEdits,
-    }),
-  });
+  try {
+    return await apiRequest<{ projectId: string; name: string }>('/api/projects', {
+      method: 'POST',
+      body: JSON.stringify({
+        existingProjectId: input.existingProjectId || null,
+        name: cleanName,
+        mode: input.mode,
+        sequenceAspect: safeAspect,
+        beatBpm: Math.round(
+          clamp(input.beatBpm || 120, BLUEPRINT_LIMITS.MIN_BPM, BLUEPRINT_LIMITS.MAX_BPM)
+        ),
+        activeAssetId,
+        previewAssetId,
+        clipCount: Math.round(safeClips.length),
+        totalDuration: Number(
+          clamp(input.totalDuration || 0, 0, BLUEPRINT_LIMITS.MAX_DURATION).toFixed(2)
+        ),
+        clips: safeClips,
+        globalOverlays: safeOverlays,
+        audioClips: safeAudioClips,
+        photoEdits: safePhotoEdits,
+      }),
+    });
+  } catch (err) {
+    if (isBackendUnavailable(err)) {
+      return localSaveWorkspaceProject(input);
+    }
+    throw err;
+  }
 }
 
 export async function fetchUserProjects(): Promise<SavedProjectRecord[]> {
-  const res = await apiRequest<{ projects: SavedProjectRecord[] }>('/api/projects');
-  return Array.isArray(res.projects) ? res.projects : [];
+  try {
+    const res = await apiRequest<{ projects: SavedProjectRecord[] }>('/api/projects');
+    return Array.isArray(res.projects) ? res.projects : [];
+  } catch (err) {
+    if (isBackendUnavailable(err)) {
+      return localFetchWorkspaceProjects();
+    }
+    throw err;
+  }
 }
 
 export async function deleteProjectFromServer(projectId: string): Promise<void> {
-  await apiRequest<{ ok: boolean }>(`/api/projects/${encodeURIComponent(projectId)}`, {
-    method: 'DELETE',
-  });
+  try {
+    await apiRequest<{ ok: boolean }>(`/api/projects/${encodeURIComponent(projectId)}`, {
+      method: 'DELETE',
+    });
+  } catch (err) {
+    if (isBackendUnavailable(err)) {
+      localDeleteWorkspaceProject(projectId);
+      return;
+    }
+    throw err;
+  }
 }
 
 export function hydrateProjectAssets(

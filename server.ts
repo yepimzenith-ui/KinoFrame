@@ -6,29 +6,10 @@ import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 
 const PORT = Number(process.env.PORT) || 3000;
-const SESSION_COOKIE_NAME = 'kf_session';
-const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30;
-const USERNAME_REGEX = /^[a-z0-9_-]{3,24}$/;
+const WORKSPACE_OWNER_ID = 'studio-workspace';
 const SAFE_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
 const ALLOWED_MODES = new Set(['timeline', 'photo']);
 const ALLOWED_ASPECTS = new Set(['16:9', '9:16', '1:1', '4:5', '2.39:1']);
-
-// Ephemeral fallback avoids committing or hardcoding literal secrets.
-const SESSION_SECRET =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 16
-    ? process.env.SESSION_SECRET.trim()
-    : crypto.randomBytes(32).toString('hex');
-
-const DUMMY_PASSWORD_HASH = `${'0'.repeat(32)}:${'0'.repeat(128)}`;
-
-interface UserRow {
-  id: string;
-  username: string;
-  display_name: string;
-  password_hash: string;
-  created_at_ms: number;
-  updated_at_ms: number;
-}
 
 interface ProjectRow {
   id: string;
@@ -49,15 +30,6 @@ interface ProjectRow {
   updated_at_ms: number;
 }
 
-interface AuthenticatedRequest extends Request {
-  authUser?: {
-    uid: string;
-    username: string;
-    displayName: string;
-  };
-  authUsedCookie?: boolean;
-}
-
 function initDatabase(): DatabaseSync {
   const dataDir = path.resolve(process.cwd(), '.data');
   fs.mkdirSync(dataDir, { recursive: true });
@@ -66,18 +38,9 @@ function initDatabase(): DatabaseSync {
 
   db.exec(`
     PRAGMA journal_mode = WAL;
-    PRAGMA foreign_keys = ON;
+    PRAGMA foreign_keys = OFF;
 
-    CREATE TABLE IF NOT EXISTS users (
-      id TEXT PRIMARY KEY,
-      username TEXT NOT NULL UNIQUE,
-      display_name TEXT NOT NULL,
-      password_hash TEXT NOT NULL,
-      created_at_ms INTEGER NOT NULL,
-      updated_at_ms INTEGER NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS projects (
+    CREATE TABLE IF NOT EXISTS workspace_projects (
       id TEXT PRIMARY KEY,
       owner_id TEXT NOT NULL,
       name TEXT NOT NULL,
@@ -93,12 +56,11 @@ function initDatabase(): DatabaseSync {
       audio_clips_json TEXT NOT NULL,
       photo_edits_json TEXT NOT NULL,
       created_at_ms INTEGER NOT NULL,
-      updated_at_ms INTEGER NOT NULL,
-      FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+      updated_at_ms INTEGER NOT NULL
     );
 
-    CREATE INDEX IF NOT EXISTS idx_projects_owner_updated
-      ON projects (owner_id, updated_at_ms DESC);
+    CREATE INDEX IF NOT EXISTS idx_workspace_projects_owner_updated
+      ON workspace_projects (owner_id, updated_at_ms DESC);
   `);
 
   return db;
@@ -106,25 +68,12 @@ function initDatabase(): DatabaseSync {
 
 const db = initDatabase();
 
-const stmtGetUserById = db.prepare(
-  'SELECT id, username, display_name, password_hash, created_at_ms, updated_at_ms FROM users WHERE id = ?'
+const stmtListProjects = db.prepare(
+  'SELECT * FROM workspace_projects WHERE owner_id = ? ORDER BY updated_at_ms DESC'
 );
-const stmtGetUserByUsername = db.prepare(
-  'SELECT id, username, display_name, password_hash, created_at_ms, updated_at_ms FROM users WHERE username = ?'
-);
-const stmtInsertUser = db.prepare(
-  'INSERT INTO users (id, username, display_name, password_hash, created_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?)'
-);
-const stmtUpdateDisplayName = db.prepare(
-  'UPDATE users SET display_name = ?, updated_at_ms = ? WHERE id = ?'
-);
-
-const stmtListProjectsByOwner = db.prepare(
-  'SELECT * FROM projects WHERE owner_id = ? ORDER BY updated_at_ms DESC'
-);
-const stmtGetProjectById = db.prepare('SELECT * FROM projects WHERE id = ?');
+const stmtGetProjectById = db.prepare('SELECT * FROM workspace_projects WHERE id = ?');
 const stmtInsertProject = db.prepare(`
-  INSERT INTO projects (
+  INSERT INTO workspace_projects (
     id, owner_id, name, mode, sequence_aspect, beat_bpm,
     active_asset_id, preview_asset_id, clip_count, total_duration,
     clips_json, global_overlays_json, audio_clips_json, photo_edits_json,
@@ -132,170 +81,16 @@ const stmtInsertProject = db.prepare(`
   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `);
 const stmtUpdateProject = db.prepare(`
-  UPDATE projects SET
+  UPDATE workspace_projects SET
     name = ?, mode = ?, sequence_aspect = ?, beat_bpm = ?,
     active_asset_id = ?, preview_asset_id = ?, clip_count = ?, total_duration = ?,
     clips_json = ?, global_overlays_json = ?, audio_clips_json = ?, photo_edits_json = ?,
     updated_at_ms = ?
   WHERE id = ? AND owner_id = ?
 `);
-const stmtDeleteProject = db.prepare('DELETE FROM projects WHERE id = ? AND owner_id = ?');
-
-function normalizeUsernameInput(raw: unknown): string {
-  if (typeof raw !== 'string') return '';
-  return raw.trim().replace(/^@+/, '').toLowerCase();
-}
-
-function validateUsername(raw: unknown): { valid: boolean; normalized: string; error?: string } {
-  const normalized = normalizeUsernameInput(raw);
-  if (!normalized) {
-    return { valid: false, normalized, error: 'Enter a username.' };
-  }
-  if (normalized.length < 3) {
-    return { valid: false, normalized, error: 'Username must be at least 3 characters.' };
-  }
-  if (normalized.length > 24) {
-    return { valid: false, normalized, error: 'Username must be 24 characters or fewer.' };
-  }
-  if (!USERNAME_REGEX.test(normalized)) {
-    return {
-      valid: false,
-      normalized,
-      error: 'Use only lowercase letters, numbers, underscores (_), or hyphens (-).',
-    };
-  }
-  return { valid: true, normalized };
-}
-
-function hashPassword(password: string): string {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
-  return `${salt}:${derived}`;
-}
-
-function verifyPassword(password: string, stored: string): boolean {
-  const parts = stored.split(':');
-  if (parts.length !== 2) return false;
-  const [salt, expectedHex] = parts;
-  if (!salt || !expectedHex) return false;
-  const expectedBuf = Buffer.from(expectedHex, 'hex');
-  const actualBuf = crypto.scryptSync(password, salt, expectedBuf.length);
-  if (actualBuf.length !== expectedBuf.length) return false;
-  return crypto.timingSafeEqual(actualBuf, expectedBuf);
-}
-
-function signSessionToken(uid: string): string {
-  const nowSec = Math.floor(Date.now() / 1000);
-  const payloadObj = {
-    uid,
-    iat: nowSec,
-    exp: nowSec + SESSION_TTL_SECONDS,
-  };
-  const payloadB64 = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64url');
-  const sig = crypto
-    .createHmac('sha256', SESSION_SECRET)
-    .update(payloadB64)
-    .digest('base64url');
-  return `${payloadB64}.${sig}`;
-}
-
-function verifySessionToken(token: string): string | null {
-  const parts = token.split('.');
-  if (parts.length !== 2) return null;
-  const [payloadB64, sigB64] = parts;
-  if (!payloadB64 || !sigB64) return null;
-
-  const expectedSig = crypto
-    .createHmac('sha256', SESSION_SECRET)
-    .update(payloadB64)
-    .digest('base64url');
-
-  const sigBuf = Buffer.from(sigB64);
-  const expectedBuf = Buffer.from(expectedSig);
-  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
-    return null;
-  }
-
-  try {
-    const decoded = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
-      uid?: unknown;
-      exp?: unknown;
-    };
-    if (typeof decoded.uid !== 'string' || typeof decoded.exp !== 'number') {
-      return null;
-    }
-    if (decoded.exp < Math.floor(Date.now() / 1000)) {
-      return null;
-    }
-    return decoded.uid;
-  } catch {
-    return null;
-  }
-}
-
-function parseCookies(headerValue: string | undefined): Record<string, string> {
-  const result: Record<string, string> = {};
-  if (!headerValue) return result;
-  for (const part of headerValue.split(';')) {
-    const eq = part.indexOf('=');
-    if (eq <= 0) continue;
-    const key = part.slice(0, eq).trim();
-    const val = part.slice(eq + 1).trim();
-    if (key) {
-      result[key] = decodeURIComponent(val);
-    }
-  }
-  return result;
-}
-
-function isHttpsRequest(req: Request): boolean {
-  const forwarded = req.headers['x-forwarded-proto'];
-  if (typeof forwarded === 'string') {
-    return forwarded.split(',')[0].trim().toLowerCase() === 'https';
-  }
-  return Boolean(req.secure);
-}
-
-function buildCookieHeader(req: Request, value: string, maxAgeSeconds: number): string {
-  const parts = [
-    `${SESSION_COOKIE_NAME}=${encodeURIComponent(value)}`,
-    'Path=/',
-    'HttpOnly',
-    `Max-Age=${maxAgeSeconds}`,
-  ];
-  if (isHttpsRequest(req)) {
-    parts.push('Secure', 'SameSite=None', 'Partitioned');
-  } else {
-    parts.push('SameSite=Lax');
-  }
-  return parts.join('; ');
-}
-
-function setSessionCookie(req: Request, res: Response, token: string): void {
-  res.setHeader('Set-Cookie', buildCookieHeader(req, token, SESSION_TTL_SECONDS));
-}
-
-function clearSessionCookie(req: Request, res: Response): void {
-  res.setHeader('Set-Cookie', buildCookieHeader(req, '', 0));
-}
-
-function extractSessionFromRequest(req: Request): { uid: string | null; usedCookie: boolean } {
-  const authHeader = req.headers.authorization;
-  if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
-    const bearerToken = authHeader.slice(7).trim();
-    const uid = verifySessionToken(bearerToken);
-    if (uid) return { uid, usedCookie: false };
-  }
-
-  const cookies = parseCookies(req.headers.cookie);
-  const cookieToken = cookies[SESSION_COOKIE_NAME];
-  if (cookieToken) {
-    const uid = verifySessionToken(cookieToken);
-    if (uid) return { uid, usedCookie: true };
-  }
-
-  return { uid: null, usedCookie: false };
-}
+const stmtDeleteProject = db.prepare(
+  'DELETE FROM workspace_projects WHERE id = ? AND owner_id = ?'
+);
 
 function verifyMutationOrigin(req: Request): boolean {
   if (req.headers['x-requested-with'] === 'XMLHttpRequest') {
@@ -309,43 +104,6 @@ function verifyMutationOrigin(req: Request): boolean {
   } catch {
     return false;
   }
-}
-
-function attachAuth(req: AuthenticatedRequest, _res: Response, next: NextFunction): void {
-  const { uid, usedCookie } = extractSessionFromRequest(req);
-  if (uid) {
-    const row = stmtGetUserById.get(uid) as UserRow | undefined;
-    if (row) {
-      req.authUser = {
-        uid: row.id,
-        username: row.username,
-        displayName: row.display_name,
-      };
-      req.authUsedCookie = usedCookie;
-    }
-  }
-  next();
-}
-
-function requireAuthMiddleware(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
-  if (!req.authUser) {
-    res.status(401).json({ error: 'Authentication required. Please log in or create an account.' });
-    return;
-  }
-  if (req.authUsedCookie && req.method !== 'GET' && !verifyMutationOrigin(req)) {
-    res.status(403).json({ error: 'Cross-site request blocked.' });
-    return;
-  }
-  next();
-}
-
-function formatClientUser(user: { uid: string; username: string; displayName: string }) {
-  return {
-    uid: user.uid,
-    username: user.username,
-    displayName: user.displayName,
-    photoURL: null,
-  };
 }
 
 function mapProjectRow(row: ProjectRow) {
@@ -428,209 +186,24 @@ async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
+  app.use('/api', (_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
   app.use('/api', express.json({ limit: '4mb' }));
-  app.use('/api', attachAuth);
 
-  // Auth routes
-  app.get('/api/auth/session', (req: AuthenticatedRequest, res: Response) => {
-    if (!req.authUser) {
-      res.json({ user: null, studioDisplayName: '', studioUsername: '' });
-      return;
-    }
-    res.json({
-      user: formatClientUser(req.authUser),
-      studioDisplayName: req.authUser.displayName,
-      studioUsername: req.authUser.username,
-    });
-  });
-
-  app.get('/api/auth/username-available', (req: AuthenticatedRequest, res: Response) => {
-    const raw = req.query.username;
-    const check = validateUsername(raw);
-    if (!check.valid) {
-      res.json({
-        available: false,
-        normalized: check.normalized,
-        reason: check.error,
-      });
-      return;
-    }
-
-    const existing = stmtGetUserByUsername.get(check.normalized) as UserRow | undefined;
-    if (!existing) {
-      res.json({ available: true, normalized: check.normalized });
-      return;
-    }
-    if (req.authUser && existing.id === req.authUser.uid) {
-      res.json({
-        available: true,
-        ownedBySelf: true,
-        normalized: check.normalized,
-        reason: 'This is your current username.',
-      });
-      return;
-    }
-    res.json({
-      available: false,
-      normalized: check.normalized,
-      reason: `@${check.normalized} is already taken.`,
-    });
-  });
-
-  app.post('/api/auth/signup', (req: AuthenticatedRequest, res: Response) => {
-    if (!verifyMutationOrigin(req)) {
-      res.status(403).json({ error: 'Cross-site request blocked.' });
-      return;
-    }
-    const body = (req.body || {}) as Record<string, unknown>;
-    const usernameCheck = validateUsername(body.username);
-    if (!usernameCheck.valid) {
-      res.status(400).json({ error: usernameCheck.error || 'Invalid username.' });
-      return;
-    }
-
-    const password = typeof body.password === 'string' ? body.password : '';
-    if (!password || !password.trim()) {
-      res.status(400).json({ error: 'Password cannot be blank or spaces only.' });
-      return;
-    }
-    if (password.length < 6) {
-      res.status(400).json({ error: 'Password must be at least 6 characters long.' });
-      return;
-    }
-    if (password.length > 128) {
-      res.status(400).json({ error: 'Password must be 128 characters or fewer.' });
-      return;
-    }
-
-    const existing = stmtGetUserByUsername.get(usernameCheck.normalized) as UserRow | undefined;
-    if (existing) {
-      res.status(409).json({
-        error: `@${usernameCheck.normalized} is already taken. Please choose another username.`,
-      });
-      return;
-    }
-
-    const rawDisplay = typeof body.displayName === 'string' ? body.displayName.trim() : '';
-    const displayName = (rawDisplay || usernameCheck.normalized).slice(0, 80);
-    const uid = `usr_${crypto.randomUUID().replace(/-/g, '')}`;
-    const nowMs = Date.now();
-    const passwordHash = hashPassword(password);
-
-    try {
-      stmtInsertUser.run(uid, usernameCheck.normalized, displayName, passwordHash, nowMs, nowMs);
-    } catch {
-      res.status(409).json({
-        error: `@${usernameCheck.normalized} is already taken. Please choose another username.`,
-      });
-      return;
-    }
-
-    const token = signSessionToken(uid);
-    setSessionCookie(req, res, token);
-
-    const userPayload = formatClientUser({
-      uid,
-      username: usernameCheck.normalized,
-      displayName,
-    });
-    res.status(201).json({
-      user: userPayload,
-      studioDisplayName: displayName,
-      studioUsername: usernameCheck.normalized,
-      sessionToken: token,
-    });
-  });
-
-  app.post('/api/auth/login', (req: AuthenticatedRequest, res: Response) => {
-    if (!verifyMutationOrigin(req)) {
-      res.status(403).json({ error: 'Cross-site request blocked.' });
-      return;
-    }
-    const body = (req.body || {}) as Record<string, unknown>;
-    const rawIdentifier = typeof body.identifier === 'string' ? body.identifier : '';
-    const usernameCheck = validateUsername(rawIdentifier);
-    const password = typeof body.password === 'string' ? body.password : '';
-
-    if (!usernameCheck.valid) {
-      res.status(400).json({ error: usernameCheck.error || 'Enter a valid username.' });
-      return;
-    }
-    if (!password || !password.trim()) {
-      res.status(400).json({ error: 'Please enter your password.' });
-      return;
-    }
-
-    const row = stmtGetUserByUsername.get(usernameCheck.normalized) as UserRow | undefined;
-    if (!row) {
-      verifyPassword(password, DUMMY_PASSWORD_HASH);
-      res.status(401).json({
-        error: 'Incorrect username or password. Please check your credentials and try again.',
-      });
-      return;
-    }
-
-    const valid = verifyPassword(password, row.password_hash);
-    if (!valid) {
-      res.status(401).json({
-        error: 'Incorrect username or password. Please check your credentials and try again.',
-      });
-      return;
-    }
-
-    const token = signSessionToken(row.id);
-    setSessionCookie(req, res, token);
-
-    res.json({
-      user: formatClientUser({
-        uid: row.id,
-        username: row.username,
-        displayName: row.display_name,
-      }),
-      studioDisplayName: row.display_name,
-      studioUsername: row.username,
-      sessionToken: token,
-    });
-  });
-
-  app.patch('/api/auth/profile', requireAuthMiddleware, (req: AuthenticatedRequest, res: Response) => {
-    const user = req.authUser!;
-    const body = (req.body || {}) as Record<string, unknown>;
-    const rawName = typeof body.displayName === 'string' ? body.displayName.trim() : '';
-    if (!rawName) {
-      res.status(400).json({ error: 'Please enter a studio display name.' });
-      return;
-    }
-    const cleanName = rawName.slice(0, 80);
-    stmtUpdateDisplayName.run(cleanName, Date.now(), user.uid);
-    res.json({
-      user: formatClientUser({
-        uid: user.uid,
-        username: user.username,
-        displayName: cleanName,
-      }),
-      studioDisplayName: cleanName,
-      studioUsername: user.username,
-    });
-  });
-
-  app.post('/api/auth/logout', (req: Request, res: Response) => {
-    if (!verifyMutationOrigin(req)) {
-      res.status(403).json({ error: 'Cross-site request blocked.' });
-      return;
-    }
-    clearSessionCookie(req, res);
-    res.json({ ok: true });
-  });
-
-  // Protected project routes
-  app.get('/api/projects', requireAuthMiddleware, (req: AuthenticatedRequest, res: Response) => {
-    const rows = stmtListProjectsByOwner.all(req.authUser!.uid) as unknown as ProjectRow[];
+  // Open Studio Workspace Project routes (free & unlocked)
+  app.get('/api/projects', (_req: Request, res: Response) => {
+    const rows = stmtListProjects.all(WORKSPACE_OWNER_ID) as unknown as ProjectRow[];
     res.json({ projects: rows.map(mapProjectRow) });
   });
 
-  app.post('/api/projects', requireAuthMiddleware, (req: AuthenticatedRequest, res: Response) => {
-    const ownerId = req.authUser!.uid;
+  app.post('/api/projects', (req: Request, res: Response) => {
+    if (!verifyMutationOrigin(req)) {
+      res.status(403).json({ error: 'Cross-site request blocked.' });
+      return;
+    }
+
     const body = (req.body || {}) as Record<string, unknown>;
     const sanitized = sanitizeProjectPayload(body);
 
@@ -643,8 +216,8 @@ async function startServer() {
 
     if (requestedId) {
       const existing = stmtGetProjectById.get(requestedId) as ProjectRow | undefined;
-      if (!existing || existing.owner_id !== ownerId) {
-        res.status(404).json({ error: 'Project not found or access denied.' });
+      if (!existing || existing.owner_id !== WORKSPACE_OWNER_ID) {
+        res.status(404).json({ error: 'Project not found.' });
         return;
       }
       stmtUpdateProject.run(
@@ -662,7 +235,7 @@ async function startServer() {
         sanitized.photoEditsJson,
         nowMs,
         requestedId,
-        ownerId
+        WORKSPACE_OWNER_ID
       );
       res.json({ projectId: requestedId, name: sanitized.name });
       return;
@@ -671,7 +244,7 @@ async function startServer() {
     const projectId = `proj_${nowMs}_${crypto.randomBytes(4).toString('hex')}`;
     stmtInsertProject.run(
       projectId,
-      ownerId,
+      WORKSPACE_OWNER_ID,
       sanitized.name,
       sanitized.mode,
       sanitized.sequenceAspect,
@@ -690,27 +263,36 @@ async function startServer() {
     res.status(201).json({ projectId, name: sanitized.name });
   });
 
-  app.delete('/api/projects/:id', requireAuthMiddleware, (req: AuthenticatedRequest, res: Response) => {
+  app.delete('/api/projects/:id', (req: Request, res: Response) => {
+    if (!verifyMutationOrigin(req)) {
+      res.status(403).json({ error: 'Cross-site request blocked.' });
+      return;
+    }
     const projectId = String(req.params.id || '');
     if (!SAFE_ID_REGEX.test(projectId)) {
       res.status(400).json({ error: 'Invalid project ID.' });
       return;
     }
     const existing = stmtGetProjectById.get(projectId) as ProjectRow | undefined;
-    if (!existing || existing.owner_id !== req.authUser!.uid) {
-      res.status(404).json({ error: 'Project not found or access denied.' });
+    if (!existing || existing.owner_id !== WORKSPACE_OWNER_ID) {
+      res.status(404).json({ error: 'Project not found.' });
       return;
     }
-    stmtDeleteProject.run(projectId, req.authUser!.uid);
+    stmtDeleteProject.run(projectId, WORKSPACE_OWNER_ID);
     res.json({ ok: true });
   });
 
+  const distDir = path.resolve(process.cwd(), 'dist');
+  const indexHtmlPath = path.join(distDir, 'index.html');
+  const runningUnderTsx =
+    process.env.npm_lifecycle_event === 'dev' ||
+    process.execArgv.some((arg) => arg.includes('tsx'));
   const isProd =
-    process.env.NODE_ENV === 'production' || process.env.npm_lifecycle_event === 'start';
+    process.env.NODE_ENV === 'production' ||
+    process.env.npm_lifecycle_event === 'start' ||
+    (!runningUnderTsx && fs.existsSync(indexHtmlPath));
 
   if (isProd) {
-    const distDir = path.resolve(process.cwd(), 'dist');
-    const indexHtmlPath = path.join(distDir, 'index.html');
     app.use(express.static(distDir));
     app.use((_req: Request, res: Response) => {
       res.sendFile(indexHtmlPath);

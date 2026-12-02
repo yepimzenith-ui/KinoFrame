@@ -2,25 +2,19 @@ import React from 'react';
 import {
   ArrowRight,
   Clock,
-  Cloud,
   Film,
   FolderOpen,
   Image as ImageIcon,
-  LogIn,
   Plus,
   Trash2,
   Upload,
-  UserPlus,
 } from 'lucide-react';
-import { formatDisplayHandle, SavedProjectRecord, User } from '../lib/projectsService';
+import { SavedProjectRecord } from '../lib/projectsService';
 import { AspectRatioId, MediaAsset } from '../types/editor';
 import { formatDurationShort } from '../utils/timecode';
 
 interface StartScreenProps {
   assets: MediaAsset[];
-  user: User | null;
-  studioUsername?: string;
-  authLoading: boolean;
   savedProjects: SavedProjectRecord[];
   chosenAspect: AspectRatioId;
   onNewVideoProject: (aspect: AspectRatioId) => void;
@@ -30,7 +24,6 @@ interface StartScreenProps {
   onImportMedia: () => void;
   onOpenSavedProject: (project: SavedProjectRecord) => void;
   onDeleteSavedProject: (projectId: string) => void;
-  onOpenAuth: (tab?: 'login' | 'signup') => void;
 }
 
 function formatSavedTime(ms: number): string {
@@ -43,9 +36,6 @@ function formatSavedTime(ms: number): string {
 
 export const StartScreen: React.FC<StartScreenProps> = ({
   assets,
-  user,
-  studioUsername,
-  authLoading,
   savedProjects,
   chosenAspect,
   onNewVideoProject,
@@ -55,7 +45,6 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   onImportMedia,
   onOpenSavedProject,
   onDeleteSavedProject,
-  onOpenAuth,
 }) => {
   const userAssets = assets.filter((a) => !a.isSample);
 
@@ -156,7 +145,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
           )}
         </section>
 
-        {/* Saved Cloud Projects Section */}
+        {/* Saved Projects Section */}
         <section className="rounded-xl border border-zinc-800 bg-zinc-950 p-5 sm:p-6 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-800/80 pb-4">
             <div className="flex items-center gap-3">
@@ -166,47 +155,13 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               <div>
                 <h2 className="text-base font-semibold text-zinc-50">Saved Projects</h2>
                 <p className="text-xs text-zinc-400">
-                  {user
-                    ? `Synced as ${formatDisplayHandle(user, studioUsername, user.displayName || 'your account')}`
-                    : 'Sign in or create an account to save timelines, masks, keyframes, and photo grades.'}
+                  Save timelines, masks, keyframes, and photo grades with no account needed.
                 </p>
               </div>
             </div>
-
-            {!authLoading && !user && (
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => onOpenAuth('login')}
-                  className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md border border-zinc-700 bg-zinc-900 text-zinc-100 hover:border-amber-500 transition-colors cursor-pointer"
-                >
-                  <LogIn className="w-3.5 h-3.5" />
-                  <span>Log In</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenAuth('signup')}
-                  className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md bg-zinc-50 text-zinc-950 hover:bg-amber-400 transition-colors cursor-pointer"
-                >
-                  <UserPlus className="w-3.5 h-3.5" />
-                  <span>Sign Up</span>
-                </button>
-              </div>
-            )}
           </div>
 
-          {authLoading ? (
-            <div className="py-4 text-xs text-zinc-500 font-mono">
-              Checking studio account session...
-            </div>
-          ) : !user ? (
-            <div className="flex items-center gap-2.5 py-1 text-xs text-zinc-400">
-              <Cloud className="w-4 h-4 text-zinc-500 shrink-0" />
-              <span>
-                Your saved sequences, masks, keyframed overlays, and custom LUT grades will appear here once signed in.
-              </span>
-            </div>
-          ) : savedProjects.length === 0 ? (
+          {savedProjects.length === 0 ? (
             <div className="py-3 text-xs text-zinc-400">
               No saved projects yet. Open Video Editor or Photo Editor from the menu and click Save to store your work.
             </div>

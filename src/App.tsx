@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AuthModal } from './components/AuthModal';
 import { ExportModal } from './components/ExportModal';
 import { Header } from './components/Header';
 import { Inspector } from './components/Inspector';
@@ -11,20 +10,11 @@ import { StartScreen } from './components/StartScreen';
 import { StudioMenu } from './components/StudioMenu';
 import { Timeline } from './components/Timeline';
 import {
-  checkUsernameAvailability,
   deleteProjectFromServer,
-  fetchSession,
   fetchUserProjects,
   hydrateProjectAssets,
-  loginWithUsername,
-  logoutSession,
-  normalizeUsername,
-  resolveAuthIdentifier,
   SavedProjectRecord,
   saveProjectToServer,
-  signUpWithUsername,
-  updateStudioDisplayName,
-  User,
 } from './lib/projectsService';
 import {
   ASPECT_RATIO_OPTIONS,
@@ -165,24 +155,8 @@ export default function App() {
   const [exportOpen, setExportOpen] = useState<boolean>(false);
   const [menuDrawerOpen, setMenuDrawerOpen] = useState<boolean>(false);
   const [chosenAspect, setChosenAspect] = useState<AspectRatioId>('16:9');
-  const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
-  const [authModalTab, setAuthModalTab] = useState<'login' | 'signup'>('login');
-  const [authFeatureReason, setAuthFeatureReason] = useState<string | null>(null);
   const [saveModalOpen, setSaveModalOpen] = useState<boolean>(false);
-  const [pendingSaveAfterAuth, setPendingSaveAfterAuth] = useState<boolean>(false);
 
-  const [user, setUser] = useState<User | null>(null);
-  const [authRevision, setAuthRevision] = useState<number>(0);
-  const isAccountUnlocked = Boolean(user);
-  const requireAuth = useCallback((reason: string) => {
-    setPendingSaveAfterAuth(false);
-    setAuthFeatureReason(reason);
-    setAuthModalTab('login');
-    setAuthModalOpen(true);
-  }, []);
-  const [studioDisplayName, setStudioDisplayName] = useState<string>('');
-  const [studioUsername, setStudioUsername] = useState<string>('');
-  const [authLoading, setAuthLoading] = useState<boolean>(true);
   const [savedProjects, setSavedProjects] = useState<SavedProjectRecord[]>([]);
   const [currentProjectId, setCurrentProjectId] = useState<string | null>(null);
   const [currentProjectName, setCurrentProjectName] = useState<string>('Untitled Sequence');
@@ -213,9 +187,6 @@ export default function App() {
   const workspaceRef = useRef<WorkspaceMode>(workspace);
   workspaceRef.current = workspace;
 
-  const pendingSaveAfterAuthRef = useRef<boolean>(false);
-  pendingSaveAfterAuthRef.current = pendingSaveAfterAuth;
-
   const refreshSavedProjects = useCallback(async () => {
     try {
       const items = await fetchUserProjects();
@@ -226,33 +197,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    void fetchSession()
-      .then(async (session) => {
-        if (cancelled) return;
-        setUser(session.user);
-        setStudioDisplayName(session.studioDisplayName || '');
-        setStudioUsername(session.studioUsername || '');
-        setAuthRevision((r) => r + 1);
-        setAuthLoading(false);
-        if (session.user) {
-          await refreshSavedProjects();
-          if (pendingSaveAfterAuthRef.current) {
-            setPendingSaveAfterAuth(false);
-            setSaveModalOpen(true);
-          }
-        } else {
-          setSavedProjects([]);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setAuthLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+    void refreshSavedProjects();
   }, [refreshSavedProjects]);
 
   useEffect(() => {
@@ -1448,14 +1393,7 @@ export default function App() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         if (workspace !== 'start') {
-          if (!isAccountUnlocked) {
-            setPendingSaveAfterAuth(true);
-            setAuthFeatureReason('Sign in or create an account to save projects to the cloud.');
-            setAuthModalTab('login');
-            setAuthModalOpen(true);
-          } else {
-            setSaveModalOpen(true);
-          }
+          setSaveModalOpen(true);
         }
         return;
       }
@@ -1496,10 +1434,6 @@ export default function App() {
         }
         if (key === 'm' && !e.metaKey && !e.ctrlKey) {
           e.preventDefault();
-          if (!isAccountUnlocked) {
-            requireAuth('Sign in or create an account to use Shape Masks.');
-            return;
-          }
           setMaskMode((prev) => {
             const next = !prev;
             if (next) {
@@ -1542,8 +1476,6 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     workspace,
-    isAccountUnlocked,
-    requireAuth,
     currentEdits,
     updateCurrentEdits,
     handleUndo,
@@ -1728,10 +1660,6 @@ export default function App() {
 
   const handleAddSticker = useCallback(
     (kind: StickerKind) => {
-      if (!isAccountUnlocked) {
-        requireAuth('Sign in or create an account to add Graphic Stickers.');
-        return;
-      }
       const newOv: TimelineOverlayItem = {
         id: `ov-${Date.now()}`,
         kind: 'sticker',
@@ -1755,15 +1683,11 @@ export default function App() {
       setSelectedAudioId(null);
       setWorkspace('timeline');
     },
-    [playhead, isAccountUnlocked, requireAuth]
+    [playhead]
   );
 
   const handleApplyShapeMask = useCallback(
     (shape: MaskShape) => {
-      if (!isAccountUnlocked) {
-        requireAuth('Sign in or create an account to use Shape Masks.');
-        return;
-      }
       updateCurrentEdits((prev) => ({
         ...prev,
         mask: { ...(prev.mask || DEFAULT_MASK), shape },
@@ -1772,15 +1696,11 @@ export default function App() {
       setCropMode(false);
       setMaskMode(shape !== 'none');
     },
-    [updateCurrentEdits, isAccountUnlocked, requireAuth]
+    [updateCurrentEdits]
   );
 
   const handleAddMaskOverlay = useCallback(
     (presetId: MaskOverlayPresetId) => {
-      if (!isAccountUnlocked) {
-        requireAuth('Sign in or create an account to add Mask Overlays.');
-        return;
-      }
       const preset =
         MASK_OVERLAY_PRESETS.find((p) => p.id === presetId) || MASK_OVERLAY_PRESETS[0];
       const newOv: TimelineOverlayItem = {
@@ -1811,16 +1731,12 @@ export default function App() {
       setMaskMode(false);
       setWorkspace('timeline');
     },
-    [playhead, isAccountUnlocked, requireAuth]
+    [playhead]
   );
 
   // Keyframe CRUD for Track T1 Overlays
   const handleToggleOverlayKeyframe = useCallback(
     (overlayId: string) => {
-      if (!isAccountUnlocked) {
-        requireAuth('Sign in or create an account to add Motion Keyframes.');
-        return;
-      }
       setGlobalOverlays((prev) =>
         prev.map((ov) => {
           if (ov.id !== overlayId) return ov;
@@ -1845,7 +1761,7 @@ export default function App() {
         })
       );
     },
-    [playhead, isAccountUnlocked, requireAuth]
+    [playhead]
   );
 
   const handleUpdateOverlayMotionAtPlayhead = useCallback(
@@ -1922,10 +1838,6 @@ export default function App() {
 
   // Keyframe CRUD for Track V1 Clips
   const handleToggleClipKeyframe = useCallback(() => {
-    if (!isAccountUnlocked) {
-      requireAuth('Sign in or create an account to use Clip Keyframes.');
-      return;
-    }
     if (!inspectedSpan) return;
     const clip = inspectedSpan.clip;
     const localTime = clamp(
@@ -1952,14 +1864,10 @@ export default function App() {
         };
       })
     );
-  }, [inspectedSpan, playhead, isAccountUnlocked, requireAuth]);
+  }, [inspectedSpan, playhead]);
 
   const handleUpdateClipKeyframeValues = useCallback(
     (patch: Partial<ClipKeyframe>) => {
-      if (!isAccountUnlocked) {
-        requireAuth('Sign in or create an account to use Clip Keyframes.');
-        return;
-      }
       if (!inspectedSpan) return;
       const clip = inspectedSpan.clip;
       const localTime = clamp(
@@ -1991,15 +1899,11 @@ export default function App() {
         })
       );
     },
-    [inspectedSpan, playhead, isAccountUnlocked, requireAuth]
+    [inspectedSpan, playhead]
   );
 
   const handleApplyPreset = useCallback(
     (presetId: string) => {
-      if (presetId !== 'natural' && !isAccountUnlocked) {
-        requireAuth('Sign in or create an account to apply Film Stock Presets.');
-        return;
-      }
       const preset = FILM_PRESETS.find((p) => p.id === presetId);
       if (!preset) return;
       updateCurrentEdits((prev) => ({
@@ -2017,7 +1921,7 @@ export default function App() {
         },
       }));
     },
-    [updateCurrentEdits, isAccountUnlocked, requireAuth]
+    [updateCurrentEdits]
   );
 
   const selectedOverlay = useMemo(
@@ -2041,19 +1945,11 @@ export default function App() {
       : `${stageDimensions.width}×${stageDimensions.height} · ${currentEdits.color.presetId}`;
 
   const handleRequestSaveProject = useCallback(() => {
-    if (!isAccountUnlocked) {
-      setPendingSaveAfterAuth(true);
-      setAuthFeatureReason('Sign in or create an account to save projects to the cloud.');
-      setAuthModalTab('login');
-      setAuthModalOpen(true);
-      return;
-    }
     setSaveModalOpen(true);
-  }, [isAccountUnlocked]);
+  }, []);
 
   const handleConfirmSaveProject = useCallback(
     async (name: string, asNewCopy: boolean) => {
-      if (!user) return;
       setSavingProject(true);
       try {
         const res = await saveProjectToServer({
@@ -2073,13 +1969,12 @@ export default function App() {
         setCurrentProjectName(res.name);
         setIsProjectSaved(true);
         await refreshSavedProjects();
-        setStatusNotice(`Saved "${res.name}" to your cloud workspace.`);
+        setStatusNotice(`Saved "${res.name}".`);
       } finally {
         setSavingProject(false);
       }
     },
     [
-      user,
       currentProjectId,
       workspace,
       sequenceAspect,
@@ -2090,6 +1985,7 @@ export default function App() {
       globalOverlays,
       audioClips,
       photoEdits,
+      refreshSavedProjects,
     ]
   );
 
@@ -2609,20 +2505,11 @@ export default function App() {
     <div className="h-dvh w-screen overflow-hidden flex flex-col bg-zinc-950 text-zinc-100">
       <Header
         workspace={workspace}
-        user={user}
-        studioDisplayName={studioDisplayName}
-        studioUsername={studioUsername}
         onToggleMenu={() => setMenuDrawerOpen((v) => !v)}
         onSelectWorkspace={handleSelectWorkspaceMode}
         onOpenExport={() => {
           setIsPlaying(false);
           setExportOpen(true);
-        }}
-        onOpenAuth={(tab = 'login') => {
-          setPendingSaveAfterAuth(false);
-          setAuthFeatureReason(null);
-          setAuthModalTab(tab);
-          setAuthModalOpen(true);
         }}
       />
 
@@ -2630,8 +2517,6 @@ export default function App() {
         <div className="flex-1 min-h-0 flex overflow-hidden">
           <StudioMenu
             workspace={workspace}
-            user={user}
-            studioUsername={studioUsername}
             chosenAspect={chosenAspect}
             mobileOpen={menuDrawerOpen}
             onCloseMobile={() => setMenuDrawerOpen(false)}
@@ -2667,19 +2552,10 @@ export default function App() {
             onOpenPhotoCutout={handleOpenPhotoCutoutFromMenu}
             onOpenOverlays={handleOpenOverlaysFromMenu}
             onOpenPresets={() => setPresetsOpen(true)}
-            onOpenAuth={(tab = 'login') => {
-              setPendingSaveAfterAuth(false);
-              setAuthFeatureReason(null);
-              setAuthModalTab(tab);
-              setAuthModalOpen(true);
-            }}
           />
 
           <StartScreen
             assets={assets}
-            user={user}
-            studioUsername={studioUsername}
-            authLoading={authLoading}
             savedProjects={savedProjects}
             chosenAspect={chosenAspect}
             onNewVideoProject={(aspect) => {
@@ -2725,20 +2601,12 @@ export default function App() {
             onDeleteSavedProject={(id) => {
               void handleDeleteSavedProject(id);
             }}
-            onOpenAuth={(tab = 'login') => {
-              setPendingSaveAfterAuth(false);
-              setAuthFeatureReason(null);
-              setAuthModalTab(tab);
-              setAuthModalOpen(true);
-            }}
           />
         </div>
       ) : (
         <main className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden relative">
           <StudioMenu
             workspace={workspace}
-            user={user}
-            studioUsername={studioUsername}
             chosenAspect={chosenAspect}
             mobileOpen={menuDrawerOpen}
             onCloseMobile={() => setMenuDrawerOpen(false)}
@@ -2774,18 +2642,11 @@ export default function App() {
             onOpenPhotoCutout={handleOpenPhotoCutoutFromMenu}
             onOpenOverlays={handleOpenOverlaysFromMenu}
             onOpenPresets={() => setPresetsOpen(true)}
-            onOpenAuth={(tab = 'login') => {
-              setPendingSaveAfterAuth(false);
-              setAuthFeatureReason(null);
-              setAuthModalTab(tab);
-              setAuthModalOpen(true);
-            }}
           />
           <LeftToolRail
             activeTab={leftTab}
             drawerOpen={drawerOpen}
             workspace={workspace}
-            isAuthenticated={isAccountUnlocked}
             assets={assets}
             activeAssetId={activeAssetId}
             audioAssets={audioAssets}
@@ -2797,7 +2658,6 @@ export default function App() {
             bgEyedropperActive={bgEyedropperActive}
             photoVisualOverlays={currentEdits.visualOverlays || []}
             fileInputRef={fileInputRef}
-            onRequireAuth={requireAuth}
             onChangeTab={(tab) => {
               setLeftTab(tab);
               if (tab !== 'cutout') {
@@ -2924,10 +2784,6 @@ export default function App() {
               }
             }}
             onToggleVisualEffect={(patch) => {
-              if (!isAccountUnlocked) {
-                requireAuth('Sign in or create an account to apply Visual Effects.');
-                return;
-              }
               updateCurrentEdits((prev) => ({
                 ...prev,
                 effects: { ...prev.effects, ...patch },
@@ -2938,7 +2794,6 @@ export default function App() {
           <div className="flex-1 min-w-0 min-h-0 flex flex-col">
             <StageViewport
               workspace={workspace}
-              isAuthenticated={isAccountUnlocked}
               canvasRef={canvasRef}
               originalCanvasRef={originalCanvasRef}
               canvasWidth={stageDimensions.width}
@@ -2992,10 +2847,6 @@ export default function App() {
                 });
               }}
               onToggleMaskMode={() => {
-                if (!isAccountUnlocked) {
-                  requireAuth('Sign in or create an account to use Shape Masks.');
-                  return;
-                }
                 setMaskMode((v) => {
                   const next = !v;
                   if (next) {
@@ -3297,7 +3148,6 @@ export default function App() {
             edits={currentEdits}
             activeTab={inspectorTab}
             workspace={workspace}
-            isAuthenticated={isAccountUnlocked}
             cropMode={cropMode}
             maskMode={maskMode}
             hasCopiedGrade={copiedGrade !== null}
@@ -3309,7 +3159,6 @@ export default function App() {
             globalTime={playhead}
             selectedClipStartTime={inspectedSpan?.start || 0}
             selectedClipLength={inspectedSpan?.len || 4}
-            onRequireAuth={requireAuth}
             onSeek={handleSeek}
             onClearSelectionFocus={() => {
               setSelectedGlobalOverlayId(null);
@@ -3331,10 +3180,6 @@ export default function App() {
               }
             }}
             onToggleMaskMode={(active) => {
-              if (active && !isAccountUnlocked) {
-                requireAuth('Sign in or create an account to use Shape Masks.');
-                return;
-              }
               setMaskMode(active);
               if (active) {
                 setCropMode(false);
@@ -3497,18 +3342,15 @@ export default function App() {
 
       <PresetsGallery
         isOpen={presetsOpen}
-        isAuthenticated={isAccountUnlocked}
         activePresetId={currentEdits.color.presetId}
         sourceElement={currentAsset ? sourceMapRef.current[currentAsset.id] || null : null}
         baseEdits={currentEdits}
         onApplyPreset={handleApplyPreset}
-        onRequireAuth={requireAuth}
         onClose={() => setPresetsOpen(false)}
       />
 
       <ExportModal
         isOpen={exportOpen}
-        isAuthenticated={isAccountUnlocked}
         workspace={workspace}
         projectName={currentProjectName}
         activeAsset={currentAsset}
@@ -3522,84 +3364,7 @@ export default function App() {
         audioClips={audioClips}
         sequenceAspect={sequenceAspect}
         totalDuration={totalDuration}
-        onRequireAuth={requireAuth}
         onClose={() => setExportOpen(false)}
-      />
-
-      <AuthModal
-        isOpen={authModalOpen}
-        initialTab={authModalTab}
-        featureNotice={authFeatureReason}
-        user={user}
-        studioDisplayName={studioDisplayName}
-        studioUsername={studioUsername}
-        savedProjectsCount={savedProjects.length}
-        authLoading={authLoading}
-        onUsernameSignIn={async (identifierInput, passwordInput) => {
-          const resolved = resolveAuthIdentifier(identifierInput);
-          if (!resolved.valid) {
-            throw new Error(resolved.error || 'Enter a valid username.');
-          }
-          const session = await loginWithUsername(resolved.username, passwordInput);
-          setUser(session.user);
-          setAuthRevision((r) => r + 1);
-          setStudioDisplayName(session.studioDisplayName);
-          setStudioUsername(session.studioUsername);
-          setAuthFeatureReason(null);
-          await refreshSavedProjects();
-          setStatusNotice(`Signed in as @${session.studioUsername}.`);
-          if (pendingSaveAfterAuthRef.current) {
-            setPendingSaveAfterAuth(false);
-            setSaveModalOpen(true);
-          }
-        }}
-        onUsernameSignUp={async ({ username, password: passwordInput, displayName }) => {
-          const cleanHandle = normalizeUsername(username);
-          const session = await signUpWithUsername({
-            username: cleanHandle,
-            password: passwordInput,
-            displayName: displayName?.trim() || undefined,
-          });
-          setUser(session.user);
-          setAuthRevision((r) => r + 1);
-          setStudioDisplayName(session.studioDisplayName);
-          setStudioUsername(session.studioUsername);
-          setAuthFeatureReason(null);
-          setSavedProjects([]);
-          setStatusNotice(`Account created! Signed in as @${session.studioUsername}.`);
-          if (pendingSaveAfterAuthRef.current) {
-            setPendingSaveAfterAuth(false);
-            setSaveModalOpen(true);
-          }
-        }}
-        onCheckUsername={(rawUsername) => checkUsernameAvailability(rawUsername)}
-        onUpdateDisplayName={async (newName) => {
-          if (!user) return;
-          const updated = await updateStudioDisplayName(newName);
-          setUser(updated.user);
-          setStudioDisplayName(updated.studioDisplayName);
-          setStudioUsername(updated.studioUsername);
-          setStatusNotice(`Updated studio name to ${updated.studioDisplayName}.`);
-        }}
-        onSignOut={async () => {
-          await logoutSession();
-          setUser(null);
-          setAuthRevision((r) => r + 1);
-          setSavedProjects([]);
-          setCurrentProjectId(null);
-          setIsProjectSaved(false);
-          setSaveModalOpen(false);
-          setPendingSaveAfterAuth(false);
-          setStudioDisplayName('');
-          setStudioUsername('');
-          setAuthFeatureReason(null);
-          setStatusNotice('Signed out.');
-        }}
-        onClose={() => {
-          setAuthModalOpen(false);
-          setAuthFeatureReason(null);
-          setPendingSaveAfterAuth(false);
-        }}
       />
 
       <SaveProjectModal

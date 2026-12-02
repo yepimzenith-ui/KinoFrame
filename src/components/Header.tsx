@@ -1,33 +1,20 @@
 import React from 'react';
-import { Menu, User as UserIcon } from 'lucide-react';
-import { formatDisplayHandle, User } from '../lib/projectsService';
+import { Menu } from 'lucide-react';
 import { WorkspaceMode } from '../types/editor';
 
 interface HeaderProps {
   workspace: WorkspaceMode;
-  user: User | null;
-  studioDisplayName?: string;
-  studioUsername?: string;
   onToggleMenu: () => void;
   onSelectWorkspace: (mode: WorkspaceMode) => void;
   onOpenExport: () => void;
-  onOpenAuth: (tab?: 'login' | 'signup') => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   workspace,
-  user,
-  studioDisplayName,
-  studioUsername,
   onToggleMenu,
   onSelectWorkspace,
   onOpenExport,
-  onOpenAuth,
 }) => {
-  const shortName = user
-    ? formatDisplayHandle(user, studioUsername, (studioDisplayName || user.displayName || 'Account').split(' ')[0])
-    : null;
-
   const isInEditor = workspace === 'timeline' || workspace === 'photo';
 
   return (
@@ -55,26 +42,6 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         <div className="flex items-center gap-2.5 sm:gap-4 shrink-0">
-          {user ? (
-            <button
-              type="button"
-              onClick={() => onOpenAuth('login')}
-              className="flex items-center gap-1.5 text-xs font-medium text-zinc-300 hover:text-amber-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <UserIcon className="w-3.5 h-3.5 text-amber-400" />
-              <span>{shortName}</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => onOpenAuth('login')}
-              className="text-xs font-medium text-zinc-300 hover:text-zinc-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <span className="hidden sm:inline">Log In / Sign Up</span>
-              <span className="sm:hidden">Log In</span>
-            </button>
-          )}
-
           {isInEditor && (
             <button
               type="button"

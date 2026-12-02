@@ -16,7 +16,6 @@ import {
   FlipVertical,
   Lasso,
   Layers,
-  Lock,
   MousePointerClick,
   Paintbrush,
   Pipette,
@@ -91,7 +90,6 @@ interface InspectorProps {
   edits: EditDocument;
   activeTab: InspectorTab;
   workspace: WorkspaceMode;
-  isAuthenticated: boolean;
   cropMode: boolean;
   maskMode: boolean;
   hasCopiedGrade: boolean;
@@ -104,7 +102,6 @@ interface InspectorProps {
   selectedClipStartTime: number;
   selectedClipLength: number;
   onSeek: (time: number) => void;
-  onRequireAuth: (reason: string) => void;
   onClearSelectionFocus: () => void;
   onChangeTab: (tab: InspectorTab) => void;
   onToggleCropMode: (active: boolean) => void;
@@ -259,7 +256,6 @@ export const Inspector: React.FC<InspectorProps> = ({
   edits,
   activeTab,
   workspace,
-  isAuthenticated,
   cropMode,
   maskMode,
   hasCopiedGrade,
@@ -272,7 +268,6 @@ export const Inspector: React.FC<InspectorProps> = ({
   selectedClipStartTime,
   selectedClipLength,
   onSeek,
-  onRequireAuth,
   onClearSelectionFocus,
   onChangeTab,
   onToggleCropMode,
@@ -411,20 +406,14 @@ export const Inspector: React.FC<InspectorProps> = ({
 
               <button
                 type="button"
-                onClick={() => {
-                  if (!isAuthenticated) {
-                    onRequireAuth('Sign in or create an account to animate overlays with Keyframes.');
-                    return;
-                  }
-                  onToggleOverlayKeyframe(selectedOverlay.id);
-                }}
+                onClick={() => onToggleOverlayKeyframe(selectedOverlay.id)}
                 className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
                   hasKfAtPlayhead
                     ? 'border-amber-400 bg-amber-500 text-zinc-950'
                     : 'border-zinc-700 bg-zinc-950 text-zinc-100 hover:border-amber-400'
                 }`}
               >
-                {!isAuthenticated ? <Lock className="w-3 h-3 text-amber-400" /> : <Diamond className="w-3 h-3" />}
+                <Diamond className="w-3 h-3" />
                 <span>{hasKfAtPlayhead ? 'Remove Keyframe' : 'Add Keyframe'}</span>
               </button>
 
@@ -1337,7 +1326,6 @@ export const Inspector: React.FC<InspectorProps> = ({
               <div className="flex items-center justify-between">
                 <span className="flex items-center gap-1.5">
                   <h3 className="text-xs font-semibold text-zinc-200">Film Stocks</h3>
-                  {!isAuthenticated && <Lock className="w-3 h-3 text-amber-400" />}
                 </span>
                 <button
                   type="button"
@@ -1354,13 +1342,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                     <button
                       key={preset.id}
                       type="button"
-                      onClick={() => {
-                        if (!isAuthenticated) {
-                          onRequireAuth(`Sign in or create an account to apply ${preset.name} Film Stock Presets.`);
-                          return;
-                        }
-                        onApplyPreset(preset.id);
-                      }}
+                      onClick={() => onApplyPreset(preset.id)}
                       className={`px-2.5 py-2 rounded-md border text-left transition-colors cursor-pointer ${
                         active
                           ? 'border-amber-500 bg-amber-500/10 text-zinc-50'
@@ -1369,7 +1351,6 @@ export const Inspector: React.FC<InspectorProps> = ({
                     >
                       <div className="flex items-center justify-between gap-1">
                         <span className="text-xs font-medium truncate">{preset.name}</span>
-                        {!isAuthenticated && <Lock className="w-2.5 h-2.5 text-amber-400/80 shrink-0" />}
                       </div>
                       <div className="text-[10px] text-zinc-500 truncate mt-0.5">
                         {preset.subtitle}
@@ -1565,30 +1546,10 @@ export const Inspector: React.FC<InspectorProps> = ({
 
         {activeTab === 'mask' && (
           <div className="space-y-4">
-            {!isAuthenticated && (
-              <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                  <span className="text-[11px] text-amber-200 leading-tight">
-                    Sign in to unlock Shape Masks & Blur Cutouts
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onRequireAuth('Sign in or create an account to use Shape Masks and Cutout Reveals.')
-                  }
-                  className="px-2.5 py-1 text-[11px] font-semibold rounded bg-amber-400 text-zinc-950 hover:bg-amber-300 shrink-0 cursor-pointer"
-                >
-                  Log In
-                </button>
-              </div>
-            )}
-
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-semibold text-zinc-200">Shape Mask</h3>
               <div className="flex items-center gap-2">
-                {activeMask.shape !== 'none' && isAuthenticated && (
+                {activeMask.shape !== 'none' && (
                   <button
                     type="button"
                     onClick={() => {
@@ -1600,7 +1561,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                     Reset
                   </button>
                 )}
-                {activeMask.shape !== 'none' && isAuthenticated && (
+                {activeMask.shape !== 'none' && (
                   <button
                     type="button"
                     onClick={() => onToggleMaskMode(!maskMode)}
@@ -1625,10 +1586,6 @@ export const Inspector: React.FC<InspectorProps> = ({
                     key={m.id}
                     type="button"
                     onClick={() => {
-                      if (!isAuthenticated) {
-                        onRequireAuth('Sign in or create an account to use Shape Masks.');
-                        return;
-                      }
                       onUpdateMask({ shape: m.id });
                       if (m.id === 'none') {
                         if (maskMode) onToggleMaskMode(false);
@@ -2298,117 +2255,65 @@ export const Inspector: React.FC<InspectorProps> = ({
 
         {activeTab === 'effects' && (
           <div className="space-y-3.5">
-            {!isAuthenticated && (
-              <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                  <span className="text-[11px] text-amber-200 leading-tight">
-                    Sign in to apply Action & Optical FX
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onRequireAuth(
-                      'Sign in or create an account to use Camera Shake, Chromatic Split, Halation, Grain, and Optical FX.'
-                    )
-                  }
-                  className="px-2.5 py-1 text-[11px] font-semibold rounded bg-amber-400 text-zinc-950 hover:bg-amber-300 shrink-0 cursor-pointer"
-                >
-                  Log In
-                </button>
-              </div>
-            )}
-
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-semibold text-zinc-200">Action & Optical FX</h3>
-              {isAuthenticated && (
-                <button
-                  type="button"
-                  onClick={() => onUpdateEffects({ ...DEFAULT_EFFECTS })}
-                  className="text-[11px] text-zinc-500 hover:text-zinc-200 cursor-pointer"
-                >
-                  Reset FX
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => onUpdateEffects({ ...DEFAULT_EFFECTS })}
+                className="text-[11px] text-zinc-500 hover:text-zinc-200 cursor-pointer"
+              >
+                Reset FX
+              </button>
             </div>
-            <div className={!isAuthenticated ? 'opacity-65 space-y-3.5' : 'space-y-3.5'}>
+            <div className="space-y-3.5">
               <SliderRow
                 label="Camera Shake"
                 value={edits.effects.shake}
                 min={0}
                 max={100}
-                onChange={(v) =>
-                  isAuthenticated
-                    ? onUpdateEffects({ shake: v })
-                    : onRequireAuth('Sign in or create an account to use Camera Shake.')
-                }
+                onChange={(v) => onUpdateEffects({ shake: v })}
               />
               <SliderRow
                 label="Chromatic Split"
                 value={edits.effects.chromatic}
                 min={0}
                 max={100}
-                onChange={(v) =>
-                  isAuthenticated
-                    ? onUpdateEffects({ chromatic: v })
-                    : onRequireAuth('Sign in or create an account to use Chromatic Split.')
-                }
+                onChange={(v) => onUpdateEffects({ chromatic: v })}
               />
               <SliderRow
                 label="Halation Bloom"
                 value={edits.effects.halation}
                 min={0}
                 max={100}
-                onChange={(v) =>
-                  isAuthenticated
-                    ? onUpdateEffects({ halation: v })
-                    : onRequireAuth('Sign in or create an account to use Halation Bloom.')
-                }
+                onChange={(v) => onUpdateEffects({ halation: v })}
               />
               <SliderRow
                 label="VHS Scanlines"
                 value={edits.effects.scanlines}
                 min={0}
                 max={100}
-                onChange={(v) =>
-                  isAuthenticated
-                    ? onUpdateEffects({ scanlines: v })
-                    : onRequireAuth('Sign in or create an account to use VHS Scanlines.')
-                }
+                onChange={(v) => onUpdateEffects({ scanlines: v })}
               />
               <SliderRow
                 label="Vignette"
                 value={edits.effects.vignette}
                 min={0}
                 max={100}
-                onChange={(v) =>
-                  isAuthenticated
-                    ? onUpdateEffects({ vignette: v })
-                    : onRequireAuth('Sign in or create an account to use Vignette FX.')
-                }
+                onChange={(v) => onUpdateEffects({ vignette: v })}
               />
               <SliderRow
                 label="Film Grain"
                 value={edits.effects.grain}
                 min={0}
                 max={100}
-                onChange={(v) =>
-                  isAuthenticated
-                    ? onUpdateEffects({ grain: v })
-                    : onRequireAuth('Sign in or create an account to use 35mm Film Grain.')
-                }
+                onChange={(v) => onUpdateEffects({ grain: v })}
               />
               <SliderRow
                 label="Sharpen"
                 value={edits.effects.sharpen}
                 min={0}
                 max={100}
-                onChange={(v) =>
-                  isAuthenticated
-                    ? onUpdateEffects({ sharpen: v })
-                    : onRequireAuth('Sign in or create an account to use Optical Sharpen.')
-                }
+                onChange={(v) => onUpdateEffects({ sharpen: v })}
               />
               <SliderRow
                 label="Soft Blur"
@@ -2417,22 +2322,14 @@ export const Inspector: React.FC<InspectorProps> = ({
                 max={16}
                 step={0.5}
                 unit="px"
-                onChange={(v) =>
-                  isAuthenticated
-                    ? onUpdateEffects({ blur: v })
-                    : onRequireAuth('Sign in or create an account to use Soft Blur FX.')
-                }
+                onChange={(v) => onUpdateEffects({ blur: v })}
               />
               <label className="flex items-center justify-between pt-1 text-xs text-zinc-300 cursor-pointer">
                 <span>Impact Flash on Entry</span>
                 <input
                   type="checkbox"
                   checked={edits.effects.flashIn}
-                  onChange={(e) =>
-                    isAuthenticated
-                      ? onUpdateEffects({ flashIn: e.target.checked })
-                      : onRequireAuth('Sign in or create an account to use Impact Flash FX.')
-                  }
+                  onChange={(e) => onUpdateEffects({ flashIn: e.target.checked })}
                   className="accent-amber-500"
                 />
               </label>
@@ -2441,11 +2338,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                 <input
                   type="checkbox"
                   checked={edits.effects.letterbox}
-                  onChange={(e) =>
-                    isAuthenticated
-                      ? onUpdateEffects({ letterbox: e.target.checked })
-                      : onRequireAuth('Sign in or create an account to use Cinema Letterbox.')
-                  }
+                  onChange={(e) => onUpdateEffects({ letterbox: e.target.checked })}
                   className="accent-amber-500"
                 />
               </label>
@@ -2459,66 +2352,42 @@ export const Inspector: React.FC<InspectorProps> = ({
                   value={edits.effects.glowBloom ?? 0}
                   min={0}
                   max={100}
-                  onChange={(v) =>
-                    isAuthenticated
-                      ? onUpdateEffects({ glowBloom: v })
-                      : onRequireAuth('Sign in or create an account to use Deep Glow FX.')
-                  }
+                  onChange={(v) => onUpdateEffects({ glowBloom: v })}
                 />
                 <SliderRow
                   label="CC Radial Zoom Blur"
                   value={edits.effects.radialBlur ?? 0}
                   min={0}
                   max={100}
-                  onChange={(v) =>
-                    isAuthenticated
-                      ? onUpdateEffects({ radialBlur: v })
-                      : onRequireAuth('Sign in or create an account to use CC Radial Zoom Blur.')
-                  }
+                  onChange={(v) => onUpdateEffects({ radialBlur: v })}
                 />
                 <SliderRow
                   label="Directional Motion Blur"
                   value={edits.effects.motionBlur ?? 0}
                   min={0}
                   max={100}
-                  onChange={(v) =>
-                    isAuthenticated
-                      ? onUpdateEffects({ motionBlur: v })
-                      : onRequireAuth('Sign in or create an account to use Directional Motion Blur.')
-                  }
+                  onChange={(v) => onUpdateEffects({ motionBlur: v })}
                 />
                 <SliderRow
                   label="Digital Glitch"
                   value={edits.effects.glitch ?? 0}
                   min={0}
                   max={100}
-                  onChange={(v) =>
-                    isAuthenticated
-                      ? onUpdateEffects({ glitch: v })
-                      : onRequireAuth('Sign in or create an account to use Digital Glitch FX.')
-                  }
+                  onChange={(v) => onUpdateEffects({ glitch: v })}
                 />
                 <SliderRow
                   label="Mosaic Pixelate"
                   value={edits.effects.pixelate ?? 0}
                   min={0}
                   max={100}
-                  onChange={(v) =>
-                    isAuthenticated
-                      ? onUpdateEffects({ pixelate: v })
-                      : onRequireAuth('Sign in or create an account to use Mosaic Pixelate.')
-                  }
+                  onChange={(v) => onUpdateEffects({ pixelate: v })}
                 />
                 <SliderRow
                   label="Posterize Levels"
                   value={edits.effects.posterize ?? 0}
                   min={0}
                   max={100}
-                  onChange={(v) =>
-                    isAuthenticated
-                      ? onUpdateEffects({ posterize: v })
-                      : onRequireAuth('Sign in or create an account to use Posterize.')
-                  }
+                  onChange={(v) => onUpdateEffects({ posterize: v })}
                 />
 
                 <div className="space-y-1.5">
@@ -2528,11 +2397,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                       <button
                         key={opt.id}
                         type="button"
-                        onClick={() =>
-                          isAuthenticated
-                            ? onUpdateEffects({ mirrorTile: opt.id })
-                            : onRequireAuth('Sign in or create an account to use Mirror Tile FX.')
-                        }
+                        onClick={() => onUpdateEffects({ mirrorTile: opt.id })}
                         className={`py-1.5 px-1 text-[10px] rounded border cursor-pointer whitespace-nowrap ${
                           (edits.effects.mirrorTile || 'none') === opt.id
                             ? 'border-amber-500 bg-amber-500/15 text-amber-300 font-medium'
@@ -2552,11 +2417,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                       <button
                         key={opt.id}
                         type="button"
-                        onClick={() =>
-                          isAuthenticated
-                            ? onUpdateEffects({ duotone: opt.id })
-                            : onRequireAuth('Sign in or create an account to use AE Gradient Maps.')
-                        }
+                        onClick={() => onUpdateEffects({ duotone: opt.id })}
                         className={`py-1 px-2 text-[10px] rounded border cursor-pointer whitespace-nowrap ${
                           (edits.effects.duotone || 'none') === opt.id
                             ? 'border-amber-500 bg-amber-500/15 text-amber-300 font-medium'
@@ -2594,28 +2455,6 @@ export const Inspector: React.FC<InspectorProps> = ({
               </div>
             )}
 
-            {!isAuthenticated && (
-              <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                  <span className="text-[11px] text-amber-200 leading-tight">
-                    Sign in to unlock Keyframes & Velocity Curves
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onRequireAuth(
-                      'Sign in or create an account to unlock Clip Keyframes, Velocity Speed Curves, and Camera Motion.'
-                    )
-                  }
-                  className="px-2.5 py-1 text-[11px] font-semibold rounded bg-amber-400 text-zinc-950 hover:bg-amber-300 shrink-0 cursor-pointer"
-                >
-                  Log In
-                </button>
-              </div>
-            )}
-
             {/* Clip Transform Keyframes */}
             <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-3 space-y-3">
               <div className="flex items-center justify-between">
@@ -2627,20 +2466,14 @@ export const Inspector: React.FC<InspectorProps> = ({
 
               <button
                 type="button"
-                onClick={() => {
-                  if (!isAuthenticated) {
-                    onRequireAuth('Sign in or create an account to add Clip Keyframes.');
-                    return;
-                  }
-                  onToggleClipKeyframe();
-                }}
+                onClick={onToggleClipKeyframe}
                 className={`w-full flex items-center justify-center gap-1.5 py-1.5 px-2 rounded text-xs font-semibold border transition-colors cursor-pointer ${
                   clipHasKf
                     ? 'border-amber-400 bg-amber-500 text-zinc-950'
                     : 'border-zinc-700 bg-zinc-950 text-zinc-100 hover:border-amber-400'
                 }`}
               >
-                {!isAuthenticated ? <Lock className="w-3 h-3 text-amber-400" /> : <Diamond className="w-3 h-3" />}
+                <Diamond className="w-3 h-3" />
                 <span>{clipHasKf ? 'Remove Clip Keyframe' : 'Add Clip Keyframe'}</span>
               </button>
 
@@ -2651,11 +2484,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                 max={240}
                 unit="%"
                 defaultValue={100}
-                onChange={(v) =>
-                  isAuthenticated
-                    ? onUpdateClipKeyframeValues({ scale: v / 100 })
-                    : onRequireAuth('Sign in or create an account to keyframe clip zoom.')
-                }
+                onChange={(v) => onUpdateClipKeyframeValues({ scale: v / 100 })}
               />
               <SliderRow
                 label="Pan X"
@@ -2663,11 +2492,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                 min={-40}
                 max={40}
                 unit="%"
-                onChange={(v) =>
-                  isAuthenticated
-                    ? onUpdateClipKeyframeValues({ offsetX: v / 100 })
-                    : onRequireAuth('Sign in or create an account to keyframe clip pan.')
-                }
+                onChange={(v) => onUpdateClipKeyframeValues({ offsetX: v / 100 })}
               />
               <SliderRow
                 label="Tilt Angle"
@@ -2675,11 +2500,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                 min={-30}
                 max={30}
                 unit="°"
-                onChange={(v) =>
-                  isAuthenticated
-                    ? onUpdateClipKeyframeValues({ rotation: v })
-                    : onRequireAuth('Sign in or create an account to keyframe clip rotation.')
-                }
+                onChange={(v) => onUpdateClipKeyframeValues({ rotation: v })}
               />
             </div>
 
@@ -2699,15 +2520,11 @@ export const Inspector: React.FC<InspectorProps> = ({
                   <button
                     key={vp.id}
                     type="button"
-                    onClick={() => {
-                      if (!isAuthenticated) {
-                        onRequireAuth('Sign in or create an account to use Velocity Speed Curves.');
-                        return;
-                      }
+                    onClick={() =>
                       onUpdateClipMeta(selectedClip.id, {
                         velocityPreset: vp.id as VelocityPresetId,
-                      });
-                    }}
+                      })
+                    }
                     className={`py-1.5 px-2.5 text-left rounded border cursor-pointer ${
                       selectedClip.velocityPreset === vp.id
                         ? 'border-amber-500 bg-amber-500/10 text-zinc-50'
@@ -2728,13 +2545,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                   <button
                     key={opt.id}
                     type="button"
-                    onClick={() => {
-                      if (!isAuthenticated) {
-                        onRequireAuth('Sign in or create an account to use Clip In/Out Animations.');
-                        return;
-                      }
-                      onUpdateAnimation({ inType: opt.id as ClipAnimationType });
-                    }}
+                    onClick={() => onUpdateAnimation({ inType: opt.id as ClipAnimationType })}
                     className={`py-1.5 px-2.5 text-xs rounded border text-left cursor-pointer ${
                       edits.animation.inType === opt.id
                         ? 'border-amber-500 bg-amber-500/10 text-zinc-50'
@@ -2761,13 +2572,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                   <button
                     key={m.id}
                     type="button"
-                    onClick={() => {
-                      if (!isAuthenticated) {
-                        onRequireAuth('Sign in or create an account to use Camera Motion.');
-                        return;
-                      }
-                      onUpdateTransform({ kenBurns: m.id });
-                    }}
+                    onClick={() => onUpdateTransform({ kenBurns: m.id })}
                     className={`py-1.5 px-2.5 text-xs rounded border text-left cursor-pointer ${
                       edits.transform.kenBurns === m.id
                         ? 'border-amber-500 bg-amber-500/10 text-zinc-50'
