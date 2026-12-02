@@ -1,7 +1,6 @@
 import React from 'react';
 import { Menu, User as UserIcon } from 'lucide-react';
-import { User } from '../lib/firebase';
-import { formatDisplayHandle } from '../lib/projectsService';
+import { formatDisplayHandle, User } from '../lib/projectsService';
 import { WorkspaceMode } from '../types/editor';
 
 interface HeaderProps {

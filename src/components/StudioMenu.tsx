@@ -14,8 +14,7 @@ import {
   User as UserIcon,
   X,
 } from 'lucide-react';
-import { User } from '../lib/firebase';
-import { formatDisplayHandle } from '../lib/projectsService';
+import { formatDisplayHandle, User } from '../lib/projectsService';
 import { AspectRatioId, WorkspaceMode } from '../types/editor';
 
 interface StudioMenuProps {

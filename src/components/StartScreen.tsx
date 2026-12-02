@@ -12,8 +12,7 @@ import {
   Upload,
   UserPlus,
 } from 'lucide-react';
-import { User } from '../lib/firebase';
-import { formatDisplayHandle, SavedProjectRecord } from '../lib/projectsService';
+import { formatDisplayHandle, SavedProjectRecord, User } from '../lib/projectsService';
 import { AspectRatioId, MediaAsset } from '../types/editor';
 import { formatDurationShort } from '../utils/timecode';
 

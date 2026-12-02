@@ -11,28 +11,20 @@ import { StartScreen } from './components/StartScreen';
 import { StudioMenu } from './components/StudioMenu';
 import { Timeline } from './components/Timeline';
 import {
-  auth,
-  createUserWithEmailAndPassword,
-  onAuthStateChanged,
-  signInWithEmailAndPassword,
-  signOut,
-  updateProfile,
-  User,
-} from './lib/firebase';
-import {
   checkUsernameAvailability,
-  claimOrUpdateUsername,
-  clearPendingUsername,
-  deleteProjectFromFirestore,
+  deleteProjectFromServer,
+  fetchSession,
+  fetchUserProjects,
   hydrateProjectAssets,
-  INTERNAL_AUTH_DOMAIN,
+  loginWithUsername,
+  logoutSession,
   normalizeUsername,
   resolveAuthIdentifier,
   SavedProjectRecord,
-  savePendingUsername,
-  saveProjectToFirestore,
-  subscribeToUserProjects,
-  syncUserProfile,
+  saveProjectToServer,
+  signUpWithUsername,
+  updateStudioDisplayName,
+  User,
 } from './lib/projectsService';
 import {
   ASPECT_RATIO_OPTIONS,
@@ -223,42 +215,45 @@ export default function App() {
 
   const pendingSaveAfterAuthRef = useRef<boolean>(false);
   pendingSaveAfterAuthRef.current = pendingSaveAfterAuth;
-  const signingUpRef = useRef<boolean>(false);
 
-  useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (nextUser) => {
-      setUser(nextUser);
-      setAuthRevision((r) => r + 1);
-      setAuthLoading(false);
-      if (nextUser) {
-        if (!signingUpRef.current) {
-          void syncUserProfile(nextUser)
-            .then((profile) => {
-              setStudioDisplayName(profile.displayName);
-              setStudioUsername(profile.username);
-            })
-            .catch(() => {});
-        }
-        if (pendingSaveAfterAuthRef.current) {
-          setPendingSaveAfterAuth(false);
-          setSaveModalOpen(true);
-        }
-      } else {
-        setStudioDisplayName('');
-        setStudioUsername('');
-        setSavedProjects([]);
-      }
-    });
-    return () => unsub();
+  const refreshSavedProjects = useCallback(async () => {
+    try {
+      const items = await fetchUserProjects();
+      setSavedProjects(items);
+    } catch {
+      // Ignore transient network errors
+    }
   }, []);
 
   useEffect(() => {
-    if (authLoading || !user) return;
-    const unsub = subscribeToUserProjects(user.uid, (items) => {
-      setSavedProjects(items);
-    });
-    return () => unsub();
-  }, [authLoading, user, authRevision]);
+    let cancelled = false;
+    void fetchSession()
+      .then(async (session) => {
+        if (cancelled) return;
+        setUser(session.user);
+        setStudioDisplayName(session.studioDisplayName || '');
+        setStudioUsername(session.studioUsername || '');
+        setAuthRevision((r) => r + 1);
+        setAuthLoading(false);
+        if (session.user) {
+          await refreshSavedProjects();
+          if (pendingSaveAfterAuthRef.current) {
+            setPendingSaveAfterAuth(false);
+            setSaveModalOpen(true);
+          }
+        } else {
+          setSavedProjects([]);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAuthLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshSavedProjects]);
 
   useEffect(() => {
     if (skipDirtyMarkRef.current) {
@@ -2061,7 +2056,7 @@ export default function App() {
       if (!user) return;
       setSavingProject(true);
       try {
-        const res = await saveProjectToFirestore(user, {
+        const res = await saveProjectToServer({
           existingProjectId: asNewCopy ? null : currentProjectId,
           name,
           mode: workspace === 'photo' ? 'photo' : 'timeline',
@@ -2077,6 +2072,7 @@ export default function App() {
         setCurrentProjectId(res.projectId);
         setCurrentProjectName(res.name);
         setIsProjectSaved(true);
+        await refreshSavedProjects();
         setStatusNotice(`Saved "${res.name}" to your cloud workspace.`);
       } finally {
         setSavingProject(false);
@@ -2139,7 +2135,8 @@ export default function App() {
 
   const handleDeleteSavedProject = useCallback(
     async (projectId: string) => {
-      await deleteProjectFromFirestore(projectId);
+      await deleteProjectFromServer(projectId);
+      setSavedProjects((prev) => prev.filter((p) => p.id !== projectId));
       if (currentProjectId === projectId) {
         setCurrentProjectId(null);
         setIsProjectSaved(false);
@@ -3543,18 +3540,14 @@ export default function App() {
           if (!resolved.valid) {
             throw new Error(resolved.error || 'Enter a valid username.');
           }
-          const cred = await signInWithEmailAndPassword(auth, resolved.authEmail, passwordInput);
-          setUser(cred.user);
+          const session = await loginWithUsername(resolved.username, passwordInput);
+          setUser(session.user);
           setAuthRevision((r) => r + 1);
-          const profile = await syncUserProfile(cred.user);
-          setStudioDisplayName(profile.displayName);
-          setStudioUsername(profile.username);
+          setStudioDisplayName(session.studioDisplayName);
+          setStudioUsername(session.studioUsername);
           setAuthFeatureReason(null);
-          setStatusNotice(
-            profile.username
-              ? `Signed in as @${profile.username}.`
-              : `Signed in as ${profile.displayName}.`
-          );
+          await refreshSavedProjects();
+          setStatusNotice(`Signed in as @${session.studioUsername}.`);
           if (pendingSaveAfterAuthRef.current) {
             setPendingSaveAfterAuth(false);
             setSaveModalOpen(true);
@@ -3562,47 +3555,34 @@ export default function App() {
         }}
         onUsernameSignUp={async ({ username, password: passwordInput, displayName }) => {
           const cleanHandle = normalizeUsername(username);
-          const authEmail = `${cleanHandle}@${INTERNAL_AUTH_DOMAIN}`;
-          signingUpRef.current = true;
-          try {
-            const cred = await createUserWithEmailAndPassword(auth, authEmail, passwordInput);
-            const finalDisplay = (displayName || cleanHandle).trim();
-            await updateProfile(cred.user, { displayName: finalDisplay });
-            savePendingUsername(cred.user.uid, cleanHandle);
-            const profile = await claimOrUpdateUsername(cred.user, cleanHandle, finalDisplay);
-            setUser(cred.user);
-            setAuthRevision((r) => r + 1);
-            setStudioDisplayName(profile.displayName);
-            setStudioUsername(profile.username);
-            setAuthFeatureReason(null);
-            setStatusNotice(`Account created! Signed in as @${profile.username}.`);
-            if (pendingSaveAfterAuthRef.current) {
-              setPendingSaveAfterAuth(false);
-              setSaveModalOpen(true);
-            }
-          } finally {
-            signingUpRef.current = false;
+          const session = await signUpWithUsername({
+            username: cleanHandle,
+            password: passwordInput,
+            displayName: displayName?.trim() || undefined,
+          });
+          setUser(session.user);
+          setAuthRevision((r) => r + 1);
+          setStudioDisplayName(session.studioDisplayName);
+          setStudioUsername(session.studioUsername);
+          setAuthFeatureReason(null);
+          setSavedProjects([]);
+          setStatusNotice(`Account created! Signed in as @${session.studioUsername}.`);
+          if (pendingSaveAfterAuthRef.current) {
+            setPendingSaveAfterAuth(false);
+            setSaveModalOpen(true);
           }
         }}
-        onCheckUsername={(rawUsername) => checkUsernameAvailability(rawUsername, user?.uid)}
-        onClaimUsername={async (rawUsername) => {
-          if (!user) return;
-          const profile = await claimOrUpdateUsername(user, rawUsername, studioDisplayName);
-          setStudioDisplayName(profile.displayName);
-          setStudioUsername(profile.username);
-          setStatusNotice(`Handle @${profile.username} reserved to your account.`);
-        }}
+        onCheckUsername={(rawUsername) => checkUsernameAvailability(rawUsername)}
         onUpdateDisplayName={async (newName) => {
           if (!user) return;
-          const profile = await syncUserProfile(user, newName);
-          setStudioDisplayName(profile.displayName);
-          setStudioUsername(profile.username);
-          setStatusNotice(`Updated studio name to ${profile.displayName}.`);
+          const updated = await updateStudioDisplayName(newName);
+          setUser(updated.user);
+          setStudioDisplayName(updated.studioDisplayName);
+          setStudioUsername(updated.studioUsername);
+          setStatusNotice(`Updated studio name to ${updated.studioDisplayName}.`);
         }}
         onSignOut={async () => {
-          const uid = auth.currentUser?.uid || user?.uid;
-          await signOut(auth);
-          if (uid) clearPendingUsername(uid);
+          await logoutSession();
           setUser(null);
           setAuthRevision((r) => r + 1);
           setSavedProjects([]);

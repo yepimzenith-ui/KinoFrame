@@ -16,11 +16,11 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { User } from '../lib/firebase';
 import {
   formatDisplayHandle,
   normalizeUsername,
   resolveAuthIdentifier,
+  User,
   UsernameAvailabilityResult,
   validateUsernameFormat,
 } from '../lib/projectsService';
@@ -41,73 +41,18 @@ interface AuthModalProps {
     displayName?: string;
   }) => Promise<void>;
   onCheckUsername: (username: string) => Promise<UsernameAvailabilityResult>;
-  onClaimUsername: (username: string) => Promise<void>;
   onUpdateDisplayName: (newName: string) => Promise<void>;
   onSignOut: () => Promise<void>;
   onClose: () => void;
 }
 
-function mapFirebaseAuthError(err: unknown): string {
+function mapAuthError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
-
-  if (raw.startsWith('{') && raw.includes('"operationType"')) {
-    try {
-      const parsed = JSON.parse(raw) as { error?: string };
-      const inner = parsed.error || '';
-      if (inner.includes('permission-denied') || inner.includes('Missing or insufficient permissions')) {
-        return 'Session expired or missing permissions. Please sign out and log back in.';
-      }
-      if (inner.includes('offline')) {
-        return 'You appear to be offline. Check your connection and try again.';
-      }
-    } catch {
-      // Fallback below
-    }
-    return 'Unable to sync your studio profile right now. Please try again.';
+  if (!raw) return 'Authentication failed. Please try again.';
+  if (raw.includes('Failed to fetch') || raw.includes('NetworkError')) {
+    return 'Unable to reach the studio server. Check your connection and try again.';
   }
-
-  if (
-    raw.includes('auth/operation-not-allowed') ||
-    raw.includes('auth/admin-restricted-operation')
-  ) {
-    return 'Username/Password sign-in is not enabled yet in Firebase Authentication. Enable the Email/Password provider in Firebase Console -> Authentication -> Sign-in method.';
-  }
-  if (raw.includes('auth/email-already-in-use')) {
-    return 'This username is already taken. Choose another handle or log in instead.';
-  }
-  if (
-    raw.includes('auth/invalid-login-credentials') ||
-    raw.includes('auth/invalid-credential') ||
-    raw.includes('auth/wrong-password') ||
-    raw.includes('auth/user-not-found')
-  ) {
-    return 'Incorrect username or password. Please check your credentials and try again.';
-  }
-  if (raw.includes('auth/user-disabled')) {
-    return 'This account has been disabled. Please use another account.';
-  }
-  if (raw.includes('auth/invalid-email')) {
-    return 'Please enter a valid username (3–24 lowercase letters, numbers, _ or -).';
-  }
-  if (raw.includes('auth/weak-password')) {
-    return 'Password must be at least 6 characters long.';
-  }
-  if (raw.includes('auth/missing-password')) {
-    return 'Please enter your password.';
-  }
-  if (raw.includes('auth/too-many-requests')) {
-    return 'Too many attempts. Please wait a moment and try again.';
-  }
-  if (raw.includes('auth/network-request-failed')) {
-    return 'Network error while connecting. Check your internet connection and try again.';
-  }
-  if (raw.includes('auth/requires-recent-login')) {
-    return 'Please sign out and sign back in to complete this security change.';
-  }
-  if (raw.includes('is already taken')) {
-    return raw;
-  }
-  return raw || 'Authentication failed. Please try again.';
+  return raw;
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({
@@ -122,7 +67,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onUsernameSignIn,
   onUsernameSignUp,
   onCheckUsername,
-  onClaimUsername,
   onUpdateDisplayName,
   onSignOut,
   onClose,
@@ -137,8 +81,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [signupUsername, setSignupUsername] = useState('');
   const [creatorName, setCreatorName] = useState('');
 
-  // Profile Edit States
-  const [editUsername, setEditUsername] = useState(studioUsername);
+  // Profile Edit State
   const [editName, setEditName] = useState(studioDisplayName);
 
   // Live Username Availability State
@@ -148,7 +91,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   // Action Statuses
   const [submitting, setSubmitting] = useState(false);
   const [savedProfileMsg, setSavedProfileMsg] = useState(false);
-  const [savedHandleMsg, setSavedHandleMsg] = useState(false);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -158,7 +100,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setErrorMsg(null);
       setInfoMsg(null);
       setSavedProfileMsg(false);
-      setSavedHandleMsg(false);
       setHandleCheck(null);
       setPassword('');
       setConfirmPassword('');
@@ -173,8 +114,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     setEditName(studioDisplayName || user?.displayName || '');
-    setEditUsername(studioUsername || '');
-  }, [isOpen, studioDisplayName, studioUsername, user]);
+  }, [isOpen, studioDisplayName, user]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -187,15 +127,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, submitting, onClose]);
 
-  // Debounced username availability check for Sign Up or unclaimed Profile username
-  const activeHandleInput = user ? (studioUsername ? '' : editUsername) : tab === 'signup' ? signupUsername : '';
-
+  // Debounced username availability check for Sign Up
   useEffect(() => {
-    if (!isOpen) return;
-    if (user && studioUsername) return;
-    if (!user && tab !== 'signup') return;
+    if (!isOpen || user || tab !== 'signup') return;
 
-    const trimmed = activeHandleInput.trim();
+    const trimmed = signupUsername.trim();
     if (!trimmed) {
       setHandleCheck(null);
       setCheckingHandle(false);
@@ -227,13 +163,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             setCheckingHandle(false);
           }
         });
-    }, 300);
+    }, 250);
 
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [isOpen, user, tab, activeHandleInput, studioUsername, onCheckUsername]);
+  }, [isOpen, user, tab, signupUsername, onCheckUsername]);
 
   if (!isOpen) return null;
 
@@ -262,7 +198,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setPassword('');
       onClose();
     } catch (err) {
-      setErrorMsg(mapFirebaseAuthError(err));
+      setErrorMsg(mapAuthError(err));
     } finally {
       setSubmitting(false);
     }
@@ -317,40 +253,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setCreatorName('');
       onClose();
     } catch (err) {
-      setErrorMsg(mapFirebaseAuthError(err));
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleClaimHandle = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-    setInfoMsg(null);
-
-    const format = validateUsernameFormat(editUsername);
-    if (!format.valid) {
-      setErrorMsg(format.error || 'Enter a valid username.');
-      return;
-    }
-    if (format.normalized === studioUsername) {
-      return;
-    }
-
-    setSubmitting(true);
-    try {
-      const availability = await onCheckUsername(format.normalized);
-      setHandleCheck(availability);
-      if (!availability.available && !availability.ownedBySelf) {
-        setErrorMsg(availability.reason || 'That username is already taken.');
-        setSubmitting(false);
-        return;
-      }
-      await onClaimUsername(availability.normalized);
-      setSavedHandleMsg(true);
-      setTimeout(() => setSavedHandleMsg(false), 2500);
-    } catch (err) {
-      setErrorMsg(mapFirebaseAuthError(err));
+      setErrorMsg(mapAuthError(err));
     } finally {
       setSubmitting(false);
     }
@@ -370,7 +273,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setSavedProfileMsg(true);
       setTimeout(() => setSavedProfileMsg(false), 2500);
     } catch (err) {
-      setErrorMsg(mapFirebaseAuthError(err));
+      setErrorMsg(mapAuthError(err));
     } finally {
       setSubmitting(false);
     }
@@ -384,7 +287,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       await onSignOut();
       onClose();
     } catch (err) {
-      setErrorMsg(mapFirebaseAuthError(err));
+      setErrorMsg(mapAuthError(err));
     } finally {
       setSubmitting(false);
     }
@@ -546,50 +449,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   <p className="text-[10px] text-zinc-500">Projects</p>
                 </div>
               </div>
-
-              {!studioUsername && (
-                <form onSubmit={handleClaimHandle} className="space-y-1.5">
-                  <label htmlFor="profile-username" className="block text-xs font-medium text-zinc-300">
-                    Claim Unique Username
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <div className="relative flex-1">
-                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono text-zinc-500">
-                        @
-                      </span>
-                      <input
-                        id="profile-username"
-                        type="text"
-                        maxLength={24}
-                        value={editUsername}
-                        onChange={(e) => setEditUsername(normalizeUsername(e.target.value))}
-                        placeholder="your_unique_handle"
-                        className="w-full pl-7 pr-3 py-2 text-xs font-mono bg-zinc-900 border border-zinc-700 focus:border-amber-500 rounded-md text-zinc-100 outline-none"
-                      />
-                    </div>
-                    <button
-                      type="submit"
-                      disabled={
-                        submitting ||
-                        checkingHandle ||
-                        !editUsername.trim() ||
-                        Boolean(handleCheck && !handleCheck.available && !handleCheck.ownedBySelf)
-                      }
-                      className="px-3 py-2 text-xs font-medium rounded-md border border-zinc-700 bg-zinc-900 text-zinc-100 hover:border-amber-500 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                    >
-                      {savedHandleMsg ? (
-                        <span className="flex items-center gap-1 text-emerald-400">
-                          <Check className="w-3.5 h-3.5" />
-                          Saved
-                        </span>
-                      ) : (
-                        'Claim'
-                      )}
-                    </button>
-                  </div>
-                  {renderHandleStatus(editUsername)}
-                </form>
-              )}
 
               {/* Studio Display Name */}
               <form onSubmit={handleSaveName} className="space-y-1.5">
