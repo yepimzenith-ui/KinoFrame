@@ -28,6 +28,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import studioWallpaper from '../assets/images/kinoframe_studio_wallpaper_1796218975855.jpg';
 import { DEFAULT_BG_REMOVAL, DEFAULT_MASK } from '../data/presets';
 import {
   AspectRatioId,
@@ -1152,30 +1153,43 @@ export const StageViewport: React.FC<StageViewportProps> = ({
           )}
 
           {workspace === 'timeline' && !stageHasContent && (
-            <div className="absolute inset-0 z-20 flex flex-col items-center justify-center p-6 text-center bg-zinc-950/95">
-              <div className="w-11 h-11 rounded-xl border border-zinc-800 bg-zinc-900 text-amber-400 flex items-center justify-center mb-3">
-                <Film className="w-5 h-5" />
-              </div>
-              <h3 className="text-sm font-semibold text-zinc-100">Your timeline is empty</h3>
-              <p className="text-xs text-zinc-400 mt-1 max-w-xs">
-                Upload the video clips or photos you have, or pick from the Media Library on the left.
-              </p>
-              <div className="flex items-center gap-2.5 mt-4">
-                <button
-                  type="button"
-                  onClick={onImportMedia}
-                  className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md bg-zinc-50 text-zinc-950 hover:bg-amber-400 transition-colors cursor-pointer"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>Import Your Clips</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onOpenMediaDrawer}
-                  className="px-3.5 py-2 text-xs font-medium rounded-md border border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-amber-500 transition-colors cursor-pointer"
-                >
-                  Open Media Library
-                </button>
+            <div className="absolute inset-0 z-20 flex flex-col items-center justify-center p-6 text-center bg-zinc-950 overflow-hidden">
+              <img
+                src={studioWallpaper}
+                alt=""
+                aria-hidden="true"
+                referrerPolicy="no-referrer"
+                className="pointer-events-none select-none absolute inset-0 w-full h-full object-cover object-center opacity-40"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 bg-gradient-to-b from-zinc-950/60 via-zinc-950/80 to-zinc-950/92"
+              />
+              <div className="relative z-10 flex flex-col items-center">
+                <div className="w-11 h-11 rounded-xl border border-zinc-800 bg-zinc-900/90 text-amber-400 flex items-center justify-center mb-3">
+                  <Film className="w-5 h-5" />
+                </div>
+                <h3 className="text-sm font-semibold text-zinc-100">Your timeline is empty</h3>
+                <p className="text-xs text-zinc-400 mt-1 max-w-xs">
+                  Upload the video clips or photos you have, or pick from the Media Library on the left.
+                </p>
+                <div className="flex items-center gap-2.5 mt-4">
+                  <button
+                    type="button"
+                    onClick={onImportMedia}
+                    className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md bg-zinc-50 text-zinc-950 hover:bg-amber-400 transition-colors cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Import Your Clips</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onOpenMediaDrawer}
+                    className="px-3.5 py-2 text-xs font-medium rounded-md border border-zinc-700 bg-zinc-900/90 text-zinc-200 hover:border-amber-500 transition-colors cursor-pointer"
+                  >
+                    Open Media Library
+                  </button>
+                </div>
               </div>
             </div>
           )}
